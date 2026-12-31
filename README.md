@@ -104,7 +104,7 @@ I believe these are false alarms. Glide is new and not code-signed, and it does 
 You do not have to take my word for it. All the code is here, and you can [build it yourself](#build-it-yourself). To check that your download is the real 1.2.0, run this in PowerShell, in the folder you saved it to:
 
 ```powershell
-Get-FileHash .\Glide_1.2.0_setup.exe
+Get-FileHash .\Glide_1.2.1_setup.exe
 ```
 
 It should show `1D2DBD746842240BCC1B5E43895BA2411B1C33D94639B2C88DEC5D18195ACF9B`. Please keep your antivirus on, and download Glide only from this page.
