@@ -500,7 +500,14 @@ unsafe fn run() {
             let most = overlay::most() - 16;
             let (x0, x1) = overlay::fit((area[0], area[2]), g.x.x as i32, most);
             let (y0, y1) = overlay::fit((area[1], area[3]), g.y.x as i32, most);
-            eye.look(x0, y0, x1 - x0 + 16, y1 - y0 + 16, moving);
+            let pause = if !bend {
+                60
+            } else if scrolling {
+                4
+            } else {
+                16
+            };
+            eye.look((x0, y0, x1 - x0 + 16, y1 - y0 + 16), moving, pause);
 
             // at rest and nothing new: no redraw, just sleep until the mouse moves. The timeout
             // notices the shape changing under a still mouse.
@@ -596,7 +603,7 @@ unsafe fn run() {
 
             if resting {
                 // breathing is slow, so a few pictures a second are plenty
-                MsgWaitForMultipleObjects(0, null(), 0, 45, QS_ALLINPUT);
+                MsgWaitForMultipleObjects(0, null(), 0, 90, QS_ALLINPUT);
             } else if DwmFlush() != 0 {
                 Sleep(8);
             }

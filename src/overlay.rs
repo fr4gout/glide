@@ -131,6 +131,7 @@ struct Want {
     moving: bool,
     /// Copy the screen as it is, instead of looking through our windows.
     bare: bool,
+    pause: u32,
     area: (i32, i32, i32, i32),
 }
 
@@ -175,13 +176,13 @@ impl Eye {
         Eye(shared)
     }
 
-    pub fn look(&self, x: i32, y: i32, w: i32, h: i32, moving: bool) {
-        self.ask(Want { on: true, moving, bare: false, area: (x, y, w, h) });
+    pub fn look(&self, area: (i32, i32, i32, i32), moving: bool, pause: u32) {
+        self.ask(Want { on: true, moving, bare: false, pause, area });
     }
 
     /// For when our windows are hidden: also sees Windows' own menus.
     pub fn look_bare(&self, area: (i32, i32, i32, i32), moving: bool) {
-        self.ask(Want { on: true, moving, bare: true, area });
+        self.ask(Want { on: true, moving, bare: true, pause: 4, area });
     }
 
     fn ask(&self, want: Want) {
@@ -320,7 +321,7 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4], mut lenses: Vec<Lens>) {
             }
             // at rest, look now and then, and more often while something moves behind the glass
             let pause = if want.moving {
-                4
+                want.pause
             } else if same {
                 120
             } else {
@@ -425,7 +426,7 @@ mod tests {
             let red = |b: &Behind| b.px.iter().filter(|p| **p == 0xFF0000).count();
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(2) {
-                eye.look(x - 50, y - 50, n + 100, n + 100, true);
+                eye.look((x - 50, y - 50, n + 100, n + 100), true, 4);
                 std::thread::sleep(Duration::from_millis(5));
             }
             let glass = eye.latest();
@@ -450,7 +451,7 @@ mod tests {
         let widths = (1000..wide).step_by(200);
         let too_wide = widths.clone().any(|w| (w + 255) / 256 * 256 > most());
         for w in widths {
-            eye.look(left, 100, w, 200, true);
+            eye.look((left, 100, w, 200), true, 4);
             // each one has to be read before the next, or the dangerous sizes could be skipped
             let start = Instant::now();
             while eye.latest().w != w && start.elapsed() < Duration::from_secs(2) {
@@ -462,7 +463,7 @@ mod tests {
             assert!(!eye.clean(), "areas the magnifier cannot take are read the slower way");
         }
         // back to a normal area, which the magnifier takes again after its pause
-        eye.look(left + 100, 100, 200, 200, true);
+        eye.look((left + 100, 100, 200, 200), true, 4);
         let start = Instant::now();
         while !eye.clean() && start.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
@@ -493,7 +494,7 @@ mod tests {
         while start.elapsed() < Duration::from_secs(20) {
             n = n.wrapping_mul(1664525).wrapping_add(1013904223);
             let r = |shift: u32, most: i32| (n >> shift & 0xFFF) as i32 * most / 4096;
-            eye.look(r(4, 2100) - 100, r(12, 1200) - 80, 60 + r(8, 900), 60 + r(16, 900), true);
+            eye.look((r(4, 2100) - 100, r(12, 1200) - 80, 60 + r(8, 900), 60 + r(16, 900)), true, 4);
             std::thread::sleep(Duration::from_millis(7));
             missed += (start.elapsed().as_secs() > 0 && !eye.clean()) as u32;
         }
