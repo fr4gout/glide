@@ -37,10 +37,10 @@ impl Hands {
         }
     }
 
-    /// The last input did not come from the mouse. A mouse on the move is heard about a little late, hence the 50.
+    /// The last input did not come from the mouse. A mouse on the move is heard about a little late, hence the 120.
     // ponytail: two-finger scrolling on some touchpads may pass for typing; ask for a text caret if that bothers anyone
     fn keys(&self) -> bool {
-        self.input.wrapping_sub(self.mouse) as i32 > 50
+        self.input.wrapping_sub(self.mouse) as i32 > 120
     }
 }
 

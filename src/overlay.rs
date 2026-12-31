@@ -324,6 +324,12 @@ unsafe fn on_desktop((x, y, w, h): (i32, i32, i32, i32)) -> Option<(i32, i32, i3
     (x1 - x > 1 && y1 - y > 1).then_some((x, y, x1 - x, y1 - y))
 }
 
+/// True when every pixel in the picture is completely black (what some laptops return from the
+/// magnifier callback when it fails to read the screen).
+fn is_blank(b: &Behind) -> bool {
+    !b.px.is_empty() && b.px.iter().all(|&p| p == 0)
+}
+
 /// Always reads a block as large as the lens and cuts the wanted piece out of it: Windows crashes when
 /// a magnifier is resized while it works, so there is one for each size that was ever needed.
 unsafe fn look_through(lenses: &mut Vec<Lens>, mut ours: [HWND; 4], (x, y, w, h): (i32, i32, i32, i32)) -> Option<Behind> {
@@ -347,6 +353,9 @@ unsafe fn look_through(lenses: &mut Vec<Lens>, mut ours: [HWND; 4], (x, y, w, h)
         MagSetWindowFilterList(lens.hwnd, MW_FILTERMODE_EXCLUDE, ours.len() as i32, ours.as_mut_ptr());
         MagSetWindowSource(lens.hwnd, RECT { left: bx, top: by, right: bx + side, bottom: by + side });
         let shot = SEEN.lock().unwrap().take()?;
+        if is_blank(&shot) {
+            return None;
+        }
         Some(Behind { x, y, ..shot })
     }
 }
@@ -438,6 +447,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(eye.clean());
+    }
+
+    #[test]
+    fn blank_magnifier_frames_are_rejected() {
+        let black = Behind { x: 0, y: 0, w: 2, h: 2, px: vec![0; 4] };
+        let lit = Behind { x: 0, y: 0, w: 2, h: 2, px: vec![0, 0, 0x010101, 0] };
+        assert!(is_blank(&black));
+        assert!(!is_blank(&lit));
+        assert!(!is_blank(&Behind::default()));
     }
 
     #[test]

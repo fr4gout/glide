@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::core::w;
 
 /// name, default, lowest, highest
-pub const KEYS: [(&str, u32, u32, u32); 25] = [
+pub const KEYS: [(&str, u32, u32, u32); 30] = [
     ("on", 1, 0, 1),
     ("feel", 1, 0, 2),
     ("material", 0, 0, 3),
@@ -32,6 +32,11 @@ pub const KEYS: [(&str, u32, u32, u32); 25] = [
     ("typing", 1, 0, 1),
     ("contrast", 0, 0, 1),
     ("dot", 0, 0, 1),
+    ("shortcuts", 1, 0, 1),
+    ("key_toggle", 1, 0, 1),
+    ("key_size", 1, 0, 1),
+    ("key_focus", 1, 0, 1),
+    ("key_mic", 1, 0, 1),
 ];
 pub const ON: usize = 0;
 pub const FEEL: usize = 1;
@@ -66,6 +71,12 @@ pub const TYPING: usize = 22;
 pub const CONTRAST: usize = 23;
 /// A dot where the mouse really is.
 pub const DOT: usize = 24;
+/// Master toggle for all global keyboard shortcuts.
+pub const SHORTCUTS: usize = 25;
+pub const KEY_TOGGLE: usize = 26;
+pub const KEY_SIZE: usize = 27;
+pub const KEY_FOCUS: usize = 28;
+pub const KEY_MIC: usize = 29;
 
 pub type Values = [u32; KEYS.len()];
 

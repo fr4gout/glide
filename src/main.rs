@@ -171,12 +171,7 @@ unsafe fn run() {
         // raw mouse input wakes us from sleep; the position itself is read each frame
         let mouse = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
         RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32);
-        let keys = MOD_CONTROL | MOD_ALT;
-        RegisterHotKey(hwnd, 1, keys | MOD_NOREPEAT, 'G' as u32);
-        RegisterHotKey(hwnd, 2, keys, VK_OEM_PLUS as u32);
-        RegisterHotKey(hwnd, 3, keys, VK_OEM_MINUS as u32);
-        RegisterHotKey(hwnd, 4, keys | MOD_NOREPEAT, 'F' as u32);
-        RegisterHotKey(hwnd, 5, keys | MOD_NOREPEAT, 'M' as u32);
+        sync_hotkeys(hwnd);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let mut artist = Artist::new();
         ICON.store(tray_icon() as isize, Relaxed);
@@ -361,6 +356,7 @@ unsafe fn run() {
             let wheel = WHEEL.swap(0, Relaxed);
             if (at.x, at.y) != stirred.1 || held || clicked || wheel != 0 {
                 (stirred.0, stirred.1) = (now, (at.x, at.y));
+                sense::MOUSE.store(GetTickCount(), Relaxed);
             }
             let still = now - stirred.0;
             // a badge or the focus drop would float around alone, so they keep the cursor visible
@@ -389,20 +385,30 @@ unsafe fn run() {
             let moving = !(gone && fade == 0.0)
                 && (scrolling || fading || !(state == seen && !clicked && g.at_rest() && tag.at_rest(g.x.x, g.y.x) && !effects.active()));
 
-            // read a little further than the cursor reaches, more so when it is on its way somewhere
-            let ahead = (g.speed.min(7000.0) * 0.03) as f32 * scale + 24.0 * scale;
-            let (x, y) = ((g.x.x as f32).min(at.x as f32), (g.y.x as f32).min(at.y as f32));
-            let (x1, y1) = ((g.x.x as f32).max(at.x as f32), (g.y.x as f32).max(at.y as f32));
-            let mut area = [x - 20.0 * c - ahead, y - 20.0 * c - ahead, x1 + 40.0 * c + ahead, y1 + 45.0 * c + ahead];
-            if bend && let Some(r) = tag.bounds(scale, c) {
-                area = [area[0].min(r.x), area[1].min(r.y), area[2].max(r.x + r.w), area[3].max(r.y + r.h)];
+            if !bend && matches!(material, METAL | CLAY) {
+                // Metal and Clay neither bend the background nor adapt to light/dark tone.
+                eye.close();
+            } else if !bend {
+                // Only read a small square around the cursor to check light/dark tone, and poll calmly.
+                let pad = (side * c) as i32 + 16;
+                let (sx, sy) = (spot(g.x.x), spot(g.y.x));
+                eye.look(sx - 8, sy - 8, pad + 16, pad + 16, false);
+            } else {
+                // read a little further than the cursor reaches, more so when it is on its way somewhere
+                let ahead = (g.speed.min(7000.0) * 0.03) as f32 * scale + 24.0 * scale;
+                let (x, y) = ((g.x.x as f32).min(at.x as f32), (g.y.x as f32).min(at.y as f32));
+                let (x1, y1) = ((g.x.x as f32).max(at.x as f32), (g.y.x as f32).max(at.y as f32));
+                let mut area = [x - 20.0 * c - ahead, y - 20.0 * c - ahead, x1 + 40.0 * c + ahead, y1 + 45.0 * c + ahead];
+                if let Some(r) = tag.bounds(scale, c) {
+                    area = [area[0].min(r.x), area[1].min(r.y), area[2].max(r.x + r.w), area[3].max(r.y + r.h)];
+                }
+                let area = area.map(|v| (v / 16.0).floor() as i32 * 16);
+                // no larger than the magnifier can read, around the cursor
+                let most = overlay::most() - 16;
+                let (x0, x1) = overlay::fit((area[0], area[2]), g.x.x as i32, most);
+                let (y0, y1) = overlay::fit((area[1], area[3]), g.y.x as i32, most);
+                eye.look(x0, y0, x1 - x0 + 16, y1 - y0 + 16, moving);
             }
-            let area = area.map(|v| (v / 16.0).floor() as i32 * 16);
-            // no larger than the magnifier can read, around the cursor
-            let most = overlay::most() - 16;
-            let (x0, x1) = overlay::fit((area[0], area[2]), g.x.x as i32, most);
-            let (y0, y1) = overlay::fit((area[1], area[3]), g.y.x as i32, most);
-            eye.look(x0, y0, x1 - x0 + 16, y1 - y0 + 16, moving);
 
             // at rest and nothing new: no redraw, just sleep until the mouse moves. The timeout
             // notices the shape changing under a still mouse.
@@ -705,6 +711,26 @@ unsafe fn menu(hwnd: HWND) {
     }
 }
 
+unsafe fn sync_hotkeys(hwnd: HWND) {
+    let all = is(settings::SHORTCUTS);
+    let keys = MOD_CONTROL | MOD_ALT;
+    let plan = [
+        (1, keys | MOD_NOREPEAT, 'G' as u32, all && is(settings::KEY_TOGGLE)),
+        (2, keys, VK_OEM_PLUS as u32, all && is(settings::KEY_SIZE)),
+        (3, keys, VK_OEM_MINUS as u32, all && is(settings::KEY_SIZE)),
+        (4, keys | MOD_NOREPEAT, 'F' as u32, all && is(settings::KEY_FOCUS)),
+        (5, keys | MOD_NOREPEAT, 'M' as u32, all && is(settings::KEY_MIC)),
+    ];
+    for (id, mods, vk, on) in plan {
+        unsafe {
+            UnregisterHotKey(hwnd, id);
+            if on {
+                RegisterHotKey(hwnd, id, mods, vk);
+            }
+        }
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     unsafe {
         match msg {
@@ -726,7 +752,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 return DefWindowProcW(hwnd, msg, wp, lp); // it frees the input
             }
-            RELOAD => _ = settings::load(),
+            RELOAD => {
+                _ = settings::load();
+                sync_hotkeys(hwnd);
+            }
             FOCUS => focus(hwnd, (wp as u64).min(180 * 60)),
             NEWER => {
                 // once per run is enough; the panel keeps showing it

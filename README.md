@@ -123,7 +123,7 @@ It shows in recordings and screen sharing, and stays out of screenshots. If you 
 <summary><b>When do I see my normal cursor?</b></summary>
 <br>
 
-In the Start menu, in fullscreen games and over cursors made by other apps.
+In the Start menu, over the taskbar when auto-hide is on, in fullscreen games and over cursors made by other apps.
 
 </details>
 
