@@ -3,6 +3,9 @@
 use std::{env, fs, path::Path, process::Command};
 
 fn main() {
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        return;
+    }
     println!("cargo:rerun-if-changed=assets/glide.ico");
     let out = env::var("OUT_DIR").unwrap();
     let version = env::var("CARGO_PKG_VERSION").unwrap();

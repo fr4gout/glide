@@ -1,0 +1,30 @@
+<schemalist>
+  <schema id="org.gnome.shell.extensions.glide" path="/org/gnome/shell/extensions/glide/">
+    <key name="active" type="b"><default>true</default></key>
+    <key name="material" type="i"><range min="0" max="4"/><default>0</default></key>
+    <key name="feel" type="i"><range min="0" max="2"/><default>1</default></key>
+    <key name="size" type="i"><range min="50" max="300"/><default>125</default></key>
+    <key name="strength" type="i"><range min="0" max="200"/><default>100</default></key>
+    <key name="stretch" type="b"><default>true</default></key>
+    <key name="trail" type="b"><default>true</default></key>
+    <key name="ripples" type="b"><default>true</default></key>
+    <key name="shake" type="b"><default>true</default></key>
+    <key name="dot" type="b"><default>false</default></key>
+    <key name="breathe" type="b"><default>true</default></key>
+    <key name="scroll" type="b"><default>true</default></key>
+    <key name="caps" type="b"><default>true</default></key>
+    <key name="mic" type="b"><default>false</default></key>
+    <key name="fullscreen" type="b"><default>false</default></key>
+    <key name="shapes" type="b"><default>true</default></key>
+    <key name="native-unsupported" type="b"><default>false</default></key>
+    <key name="shortcuts" type="b"><default>false</default></key>
+    <key name="glide-toggle" type="as"><default>['&lt;Control&gt;&lt;Alt&gt;g']</default></key>
+    <key name="glide-grow" type="as"><default>['&lt;Control&gt;&lt;Alt&gt;equal', '&lt;Control&gt;&lt;Alt&gt;plus', '&lt;Control&gt;&lt;Alt&gt;KP_Add']</default></key>
+    <key name="glide-shrink" type="as"><default>['&lt;Control&gt;&lt;Alt&gt;minus', '&lt;Control&gt;&lt;Alt&gt;KP_Subtract']</default></key>
+    <key name="glide-focus" type="as"><default>['&lt;Control&gt;&lt;Alt&gt;f']</default></key>
+    <key name="focus" type="i"><range min="1" max="180"/><default>25</default></key>
+    <key name="copied" type="b"><default>false</default></key>
+    <key name="typing" type="b"><default>false</default></key>
+    <key name="language" type="b"><default>false</default></key>
+  </schema>
+</schemalist>
