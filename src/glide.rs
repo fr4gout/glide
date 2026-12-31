@@ -129,6 +129,12 @@ impl Glide {
         }
     }
 
+    pub fn wear(&mut self, shape: usize) {
+        self.blend = [Spring::default(); SHAPES];
+        self.blend[shape].x = 1.0;
+        self.shown = shape;
+    }
+
     pub fn step(&mut self, i: &Input, feel: &Feel, dt: f64) {
         let dt = dt.clamp(0.001, 0.04);
         let raw = ((i.x - self.target.0) / dt, (i.y - self.target.1) / dt);
@@ -329,6 +335,17 @@ mod tests {
             }
             assert!((g.size.x - size).abs() < 0.002 && g.at_rest());
         }
+    }
+
+    #[test]
+    fn it_comes_back_in_the_right_shape() {
+        let mut g = Glide::new(0.0, 0.0);
+        g.wear(TEXT);
+        assert!(g.at_rest());
+        let mut i = input(0.0);
+        i.shape = TEXT;
+        g.step(&i, &feel(1, 0, true, 1.0), 0.007);
+        assert_eq!((g.blend[TEXT].x, g.blend[ARROW].x, g.blend[DROP].x), (1.0, 0.0, 0.0));
     }
 
     #[test]

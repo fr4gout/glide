@@ -124,6 +124,10 @@ impl Snip {
 
 const TOOLS: [&str; 6] = ["snippingtool.exe", "screenclippinghost.exe", "sharex.exe", "lightshot.exe", "greenshot.exe", "flameshot.exe"];
 
+pub fn badges() -> bool {
+    [settings::TYPING, settings::CAPS, settings::LANG, settings::COPIED, settings::MIC].into_iter().any(settings::is)
+}
+
 /// Things worth a badge, collected ten times a second.
 #[derive(Default)]
 pub struct News {

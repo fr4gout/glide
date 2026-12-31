@@ -372,8 +372,8 @@ unsafe fn run() {
                 stranger.1
             });
             let gone = info.flags == 0 || info.hCursor.is_null();
-            // hidden because of typing: stay as long as there is a badge to show
-            let shape = kept.step(shape, gone, &sense::Hands::now(), now).filter(|_| !gone || !parts.is_empty());
+            // hidden because of typing: stay as long as there can be a badge to show
+            let shape = kept.step(shape, gone, &sense::Hands::now(), now).filter(|_| !gone || sense::badges() || !parts.is_empty());
             let showing = gone || info.flags == CURSOR_SHOWING;
             let shape = shape.filter(|_| is(settings::ON) && readable && showing && place == Place::Desktop && !asked);
             // recorders draw Windows' own cursor even while it is hidden, so while we draw it wears something else
@@ -433,6 +433,7 @@ unsafe fn run() {
             if !cursor.visible {
                 g = Glide::new(at.x as f64, at.y as f64);
                 g.size.x = chosen;
+                g.wear(shape);
                 g.tone.x = dark as u8 as f64;
                 tag.jump(g.x.x, g.y.x);
                 last = now;
