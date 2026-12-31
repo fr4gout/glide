@@ -1,0 +1,8 @@
+{
+  "uuid": "glide@glide.local",
+  "name": "Glide",
+  "description": "Animated desktop cursors rendered by Glide for GNOME Wayland.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "settings-schema": "org.gnome.shell.extensions.glide",
+  "version": 7
+}

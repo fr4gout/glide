@@ -62,6 +62,8 @@ One window with every option, and a small panel near the clock. Both follow Wind
 
 ## Install
 
+For **Linux**, see the [GNOME Wayland and X11 installation guide](linux/README.md). The steps below are for Windows.
+
 1. Download `Glide_..._setup.exe` from the [latest release](https://github.com/fr4gout/glide/releases/latest).
 2. Run it. It installs just for you and needs no administrator.
 3. Click the Glide icon near the clock for the small panel. For the app window, right-click the icon and choose **Settings**.
@@ -145,6 +147,10 @@ It knows the mute button in English and many other languages, but not every call
 
 ## Build it yourself
 
+For the experimental GNOME Wayland and native X11 ports, see the [Linux build and installation guide](linux/README.md).
+
+### Windows
+
 You need Rust (`x86_64-pc-windows-gnu`), MinGW and NSIS. Then, in Git Bash:
 
 ```sh
@@ -159,7 +165,9 @@ The installer appears in `release/`.
 
 | File | What it holds |
 |:--|:--|
-| `src/main.rs` | The cursor program |
+| `src/main.rs`, `src/windows_cursor.rs` | Cursor entry point and Windows backend |
+| `src/desktop.rs`, `linux/gnome/` | Linux renderer and GNOME integration |
+| `src/preview.rs` | Windowed Linux demo |
 | `src/glide.rs` | The motion |
 | `src/shape.rs` | Cursor outlines, the four materials and high contrast |
 | `src/fx.rs` | Tail, clicks, scroll bead, badges and focus drop |
@@ -167,7 +175,7 @@ The installer appears in `release/`.
 | `src/mic.rs` | Whether you are muted, in Windows or in a call |
 | `src/sense.rs` | Browser cursors, typing, Caps Lock, language and copy signals, click sounds |
 | `src/settings.rs` | Every setting |
-| `src/panel.rs`, `ui/panel.html` | The panel near the clock and the app window |
+| `src/panel.rs`, `src/windows_panel.rs`, `ui/panel.html` | The panel near the clock and the app window |
 | `src/update.rs` | Looking for, checking and installing updates |
 | `examples/art.rs` | Draws the cursor pictures (`cargo run --release --example art`) |
 | `examples/icon.rs` | Draws the app icon |
