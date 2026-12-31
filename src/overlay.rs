@@ -276,6 +276,7 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4], mut lenses: Vec<Lens>) {
         let mut canvas = Canvas::new();
         let mut last = Arc::new(Behind::default());
         let mut retry = Instant::now();
+        let mut trusted = false;
         loop {
             let want = *s.want.lock().unwrap();
             if !want.on {
@@ -287,6 +288,7 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4], mut lenses: Vec<Lens>) {
                 continue;
             };
             let clear = if Instant::now() >= retry { look_through(&mut lenses, ours, area) } else { None };
+            let clear = clear.filter(|shot| believable(shot, &mut trusted));
             if clear.is_none() && Instant::now() >= retry {
                 retry = Instant::now() + Duration::from_secs(3);
             }
@@ -322,6 +324,13 @@ unsafe fn on_desktop((x, y, w, h): (i32, i32, i32, i32)) -> Option<(i32, i32, i3
     let (x1, y1) = ((x + w).min(right), (y + h).min(bottom));
     let (x, y) = (x.max(left), y.max(top));
     (x1 - x > 1 && y1 - y > 1).then_some((x, y, x1 - x, y1 - y))
+}
+
+/// Some graphics drivers only ever give the magnifier black pictures. So black means nothing until
+/// it has shown something else once; after that it is a black screen.
+fn believable(shot: &Behind, trusted: &mut bool) -> bool {
+    *trusted = *trusted || shot.px.iter().any(|p| p & 0xF8F8F8 != 0);
+    *trusted
 }
 
 /// Always reads a block as large as the lens and cuts the wanted piece out of it: Windows crashes when
@@ -438,6 +447,15 @@ mod tests {
             std::thread::sleep(Duration::from_millis(10));
         }
         assert!(eye.clean());
+    }
+
+    #[test]
+    fn black_is_not_believed_until_something_else_was_seen() {
+        let shot = |px: [u32; 2]| Behind { x: 0, y: 0, w: 2, h: 1, px: px.to_vec() };
+        let mut trusted = false;
+        assert!(!believable(&shot([0, 0x020202]), &mut trusted));
+        assert!(believable(&shot([0, 0x000040]), &mut trusted));
+        assert!(believable(&shot([0, 0]), &mut trusted), "now it is a black screen");
     }
 
     #[test]
