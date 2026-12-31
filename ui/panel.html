@@ -112,6 +112,8 @@ input[type=checkbox]:checked::after{transform:translateX(18px);background:var(--
 .water{position:absolute;inset:0;background:var(--chip);transform-origin:0 100%;transform:scaleY(var(--left,0));transition:transform 1s linear}
 [aria-pressed=false]>.water{opacity:0}
 .side{grid-template-rows:auto auto 1fr}.pages{grid-row:3}
+.keys-off .key-sub{opacity:.45;pointer-events:none}
+.key-sub{transition:opacity .25s}
 @media(max-width:759px){.win{grid-template:52px 34% 1fr/1fr}.stage{margin:4px 14px 8px}.side{padding-left:14px}.hero{width:auto;height:94%}.stage p{display:none}}
 @media(prefers-reduced-motion:reduce){.hero{transition:none}}
 </style>
@@ -142,6 +144,7 @@ input[type=checkbox]:checked::after{transform:translateX(18px);background:var(--
   </div>
   <div class="page">
    <div class="s rows"><div class="row"><span>Look</span><div class="s seg" data-pick="look" role="group" aria-label="Look"></div></div><div class="row"><span>When I share or record<small id="shareSay"></small></span><div class="s seg" data-pick="share" role="group" aria-label="When I share or record"></div></div></div>
+   <div class="s rows" id="shortcutsGroup"><label class="row"><span>Keyboard shortcuts<small>Turn off if they conflict with other apps</small></span><input type="checkbox" data-key="shortcuts"></label><label class="row key-sub"><span>Glide on or off<small>Ctrl + Alt + G</small></span><input type="checkbox" data-key="key_toggle"></label><label class="row key-sub"><span>Bigger or smaller<small>Ctrl + Alt + Plus / Minus</small></span><input type="checkbox" data-key="key_size"></label><label class="row key-sub"><span>Focus timer<small>Ctrl + Alt + F</small></span><input type="checkbox" data-key="key_focus"></label><label class="row key-sub"><span>Mute microphone<small>Ctrl + Alt + M</small></span><input type="checkbox" data-key="key_mic"></label></div>
    <div class="s rows"><label class="row">Start with Windows<input type="checkbox" data-key="startup"></label><label class="row"><span>Look for updates<small id="version"></small></span><input type="checkbox" data-key="updates"></label><div class="row"><span>Quit Glide<small>Your normal cursor comes back</small></span><button class="pill quiet" data-send="quit">Quit</button></div></div>
   </div>
  </div></section>
@@ -163,7 +166,7 @@ const BIG=location.pathname==='/window',$=i=>document.getElementById(i);
 (BIG?$('panel'):$('win')).remove();
 const all=(q,r=document)=>[...r.querySelectorAll(q)],P=$('panel'),say=(id,t)=>{const e=$(id);if(e&&e.textContent!==t)e.textContent=t};
 const send=m=>window.ipc?.postMessage(m);
-const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
+const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,shortcuts:1,key_toggle:1,key_size:1,key_focus:1,key_mic:1,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
 const NAMES={material:['Glass','Metal','Ink','Clay'],feel:['Crisp','Smooth','Liquid'],mic:['Off','Muted','Always'],look:['Windows','Light','Dark'],share:['Screen','One window'],tab:['Cursor','Motion','Badges','App']};
 const BADGES=['mic','typing','caps','lang','copied'],used={},later={};
 let end=0;
@@ -193,7 +196,7 @@ const sync=()=>{document.documentElement.dataset.theme=st.dark?'dark':'light';
  all('[data-slide]').forEach(b=>{const r=b.querySelector('input'),v=st[b.dataset.slide];if(+r.value!==v)r.value=v;b.style.setProperty('--v',(v-r.min)/(r.max-r.min));b.querySelector('output').textContent=v+'%'});
  all('[data-key]').forEach(e=>{const k=e.dataset.key;e.checked=k==='on'?!!(st.on&&st.running):!!st[k]});
  (P||$('win')).classList.toggle('off',!(st.on&&st.running));
- if(BIG){all('img',$('hero')).forEach((x,i)=>x.classList.toggle('on',i===(st.contrast?4:st.material)));all('.page').forEach((x,i)=>x.classList.toggle('on',i===st.tab));$('bendRow').hidden=st.material!==0||!!st.contrast;
+ if(BIG){all('img',$('hero')).forEach((x,i)=>x.classList.toggle('on',i===(st.contrast?4:st.material)));all('.page').forEach((x,i)=>x.classList.toggle('on',i===st.tab));$('bendRow').hidden=st.material!==0||!!st.contrast;$('shortcutsGroup').classList.toggle('keys-off',!st.shortcuts);
   say('shareSay',st.share?'Works in every app, but without the glide':'People see it glide, just like you do');say('micSay',st.mic===2?'Muted, or when you can be heard':'Muted in Windows or in a call');say('minutes',st.focus+' min');say('version','You have '+st.version)}
  else{const n=BADGES.filter(k=>st[k]).length;$('badges').setAttribute('aria-pressed',n>0);$('badges').querySelector('small').textContent=n===BADGES.length?'On':n?n+' of '+BADGES.length+' on':'Off'}
  clock()};
