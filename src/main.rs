@@ -26,7 +26,7 @@ use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Diagnostics::Debug::MessageBeep;
 use windows_sys::Win32::System::LibraryLoader::*;
 use windows_sys::Win32::System::Power::*;
-use windows_sys::Win32::System::SystemInformation::GetTickCount64;
+use windows_sys::Win32::System::SystemInformation::{GetTickCount, GetTickCount64};
 use windows_sys::Win32::System::Threading::*;
 use windows_sys::Win32::UI::HiDpi::*;
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
@@ -248,8 +248,8 @@ unsafe fn run() {
             return;
         }
         // raw mouse input wakes us from sleep; the position itself is read each frame
-        let mouse = RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd };
-        RegisterRawInputDevices(&mouse, 1, size_of::<RAWINPUTDEVICE>() as u32);
+        let devices = [2, 6].map(|usage| RAWINPUTDEVICE { usUsagePage: 1, usUsage: usage, dwFlags: RIDEV_INPUTSINK, hwndTarget: hwnd });
+        RegisterRawInputDevices(devices.as_ptr(), devices.len() as u32, size_of::<RAWINPUTDEVICE>() as u32);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let mut artist = Artist::new();
         ICON.store(tray_icon() as isize, Relaxed);
@@ -294,7 +294,6 @@ unsafe fn run() {
         let mut seen = None;
         let mut stranger = (null_mut(), None);
         let mut ask_at = 60.0;
-        let mut was_at = (0, 0);
         let (mut keyboard, mut switches) = (null_mut(), [0; 5]);
         let (mut snip, mut kept) = (sense::Snip::default(), sense::Kept::default());
         // when the mouse last did something, how far the cursor has swollen, and how visible it is
@@ -315,9 +314,6 @@ unsafe fn run() {
             let mut info = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..std::mem::zeroed() };
             let readable = GetCursorInfo(&mut info) != 0;
             let at = info.ptScreenPos;
-            if std::mem::replace(&mut was_at, (at.x, at.y)) != (at.x, at.y) {
-                sense::cursor_moved();
-            }
             let scale = scale_at(at);
             let end = FOCUS_END.load(Relaxed);
             let left = end.saturating_sub(GetTickCount64());
@@ -830,7 +826,14 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 _ => set(settings::ON, !is(settings::ON) as u32),
             },
             WM_INPUT => {
-                sense::mouse_spoke();
+                let mut head: RAWINPUTHEADER = std::mem::zeroed();
+                let mut size = size_of::<RAWINPUTHEADER>() as u32;
+                GetRawInputData(lp as _, RID_HEADER, &mut head as *mut _ as _, &mut size, size);
+                if head.dwType == RIM_TYPEKEYBOARD {
+                    sense::KEYBOARD.store(GetTickCount(), Relaxed);
+                    return DefWindowProcW(hwnd, msg, wp, lp);
+                }
+                sense::MOUSE.store(GetTickCount(), Relaxed);
                 let mut raw: RAWINPUT = std::mem::zeroed();
                 let mut size = size_of::<RAWINPUT>() as u32;
                 let n = GetRawInputData(lp as _, RID_INPUT, &mut raw as *mut _ as _, &mut size, size_of::<RAWINPUTHEADER>() as u32);

@@ -5,7 +5,7 @@ use crate::shape::{GRAB, OPEN, ZOOM_IN, ZOOM_OUT};
 use crate::{mic, settings};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
 use windows_sys::Win32::Globalization::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::Media::Audio::*;
@@ -15,49 +15,28 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::*;
 use windows_sys::Win32::UI::WindowsAndMessaging::*;
 
 /// When the mouse last did something, in milliseconds since Windows started.
-static MOUSE: AtomicU32 = AtomicU32::new(0);
-/// The cursor moves but the mouse is silent: Windows tells us nothing over programs that run as administrator, such
-/// as Task Manager. Then the mouse and the keys cannot be told apart. The next thing the mouse says clears it.
-static DEAF: AtomicBool = AtomicBool::new(false);
-
-/// The mouse itself reported something.
-pub fn mouse_spoke() {
-    MOUSE.store(unsafe { GetTickCount() }, Relaxed);
-    DEAF.store(false, Relaxed);
-}
-
-/// The cursor is somewhere else than before, however it got there.
-pub fn cursor_moved() {
-    if Hands::now().keys() {
-        DEAF.store(true, Relaxed);
-    }
-}
+pub static MOUSE: AtomicU32 = AtomicU32::new(0);
+pub static KEYBOARD: AtomicU32 = AtomicU32::new(0);
 
 fn down(key: VIRTUAL_KEY) -> bool {
     unsafe { GetAsyncKeyState(key as i32) as u16 & 0x8000 != 0 }
 }
 
-/// When there was input of any kind, when the mouse moved, and the time now. Which key it was is never known here.
+/// When a key was used, when the mouse moved, and the time now. Which key it was is never known here.
 pub struct Hands {
-    input: u32,
+    key: u32,
     mouse: u32,
     tick: u32,
-    deaf: bool,
 }
 
 impl Hands {
     pub fn now() -> Self {
-        let mut last = LASTINPUTINFO { cbSize: size_of::<LASTINPUTINFO>() as u32, dwTime: 0 };
-        unsafe {
-            GetLastInputInfo(&mut last);
-            Hands { input: last.dwTime, mouse: MOUSE.load(Relaxed), tick: GetTickCount(), deaf: DEAF.load(Relaxed) }
-        }
+        Hands { key: KEYBOARD.load(Relaxed), mouse: MOUSE.load(Relaxed), tick: unsafe { GetTickCount() } }
     }
 
     /// The last input did not come from the mouse. A mouse on the move is heard about a little late, hence the 50.
-    // ponytail: two-finger scrolling on some touchpads may pass for typing; ask for a text caret if that bothers anyone
     fn keys(&self) -> bool {
-        !self.deaf && self.input.wrapping_sub(self.mouse) as i32 > 50
+        self.key.wrapping_sub(self.mouse) as i32 > 50
     }
 }
 
@@ -74,8 +53,8 @@ impl Typing {
         if now - self.last > 1.2 {
             self.strokes = 0;
         }
-        if hands.input != self.seen {
-            self.seen = hands.input;
+        if hands.key != self.seen {
+            self.seen = hands.key;
             if hands.keys() && !shortcut {
                 (self.strokes, self.last) = (self.strokes + 1, now);
             }
@@ -102,7 +81,7 @@ impl Kept {
         }
         if let Some(was) = self.was.take()
             && hands.keys()
-            && hands.tick.wrapping_sub(hands.input) < 400
+            && hands.tick.wrapping_sub(hands.key) < 400
         {
             (self.shape, self.mouse) = (Some(was), hands.mouse);
         }
@@ -457,7 +436,7 @@ mod tests {
 
     #[test]
     fn typing_is_told_from_shortcuts_and_the_mouse() {
-        let hands = |input, mouse| Hands { input, mouse, tick: input + 5, deaf: false };
+        let hands = |key, mouse| Hands { key, mouse, tick: key + 5 };
         let run = |shortcut, mouse: fn(u32) -> u32| {
             let mut t = Typing::default();
             (1..=6).map(|i| t.step(&hands(9000 + i * 150, mouse(9000 + i * 150)), shortcut, i as f64 * 0.15)).collect::<Vec<_>>()
@@ -468,15 +447,19 @@ mod tests {
         let mut t = Typing { seen: 9000, strokes: 5, last: 1.0 };
         assert!(t.step(&hands(9000, 5000), false, 2.0));
         assert!(!t.step(&hands(9000, 5000), false, 2.3)); // stopped
-        // over Task Manager the mouse is silent, and moving it is not typing
+    }
+
+    #[test]
+    fn touch_and_a_silent_mouse_are_not_typing() {
         let mut t = Typing::default();
-        assert!(!(1..=6).any(|i| t.step(&Hands { deaf: true, ..hands(9000 + i * 150, 5000) }, false, i as f64 * 0.15)));
+        let swipe = |i: u32| Hands { key: 0, mouse: 5000, tick: 9000 + i * 100 };
+        assert!((0..30).all(|i| !t.step(&swipe(i), false, i as f64 * 0.1)));
     }
 
     #[test]
     fn badges_stay_when_typing_hides_the_cursor_but_not_in_games() {
         let mut k = Kept::default();
-        let h = |input, mouse| Hands { input, mouse, tick: input + 20, deaf: false };
+        let h = |key, mouse| Hands { key, mouse, tick: key + 20 };
         assert_eq!(k.step(Some(2), false, &h(9000, 8000), 1.0), Some(2));
         assert_eq!(k.step(None, true, &h(9000, 8000), 1.1), Some(2)); // hidden by a key
         assert_eq!(k.step(None, true, &h(9500, 8000), 9.0), Some(2));
