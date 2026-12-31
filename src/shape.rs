@@ -26,7 +26,11 @@ pub const UP: usize = 16;
 pub const OPEN: usize = 17;
 pub const GRAB: usize = 18;
 pub const HOLD: usize = 19;
-pub const SHAPES: usize = 20;
+pub const ALIAS: usize = 20;
+pub const CELL: usize = 21;
+pub const COLUMN: usize = 22;
+pub const ROW: usize = 23;
+pub const SHAPES: usize = 24;
 
 pub const GLASS: usize = 0;
 pub const METAL: usize = 1;
@@ -59,6 +63,8 @@ const PATHS: [&str; 9] = [
 const ARM: &str =
     "-1.9 -1.9 L -1.9 -8.2 L -4.4 -8.2 Q -6 -8.4 -4.9 -9.6 L -1 -13.6 Q 0 -14.6 1 -13.6 L 4.9 -9.6 Q 6 -8.4 4.4 -8.2 L 1.9 -8.2 L 1.9 -1.9";
 const HAIR: &str = "-1.3 -1.3 L -1.3 -12 Q -1.3 -13.2 0 -13.2 Q 1.3 -13.2 1.3 -12 L 1.3 -1.3";
+const FAT: &str = "-3.6 -3.6 L -3.6 -9.4 Q -3.6 -11.4 -1.6 -11.4 L 1.6 -11.4 Q 3.6 -11.4 3.6 -9.4 L 3.6 -3.6";
+const SPLIT: &str = "M -15 0 L -10 -5 Q -8.2 -6.4 -8.2 -4.2 L -8.2 -1.9 L -3.4 -1.9 L -3.4 -9.6 Q -3.4 -12 -1 -12 L 1 -12 Q 3.4 -12 3.4 -9.6 L 3.4 -1.9 L 8.2 -1.9 L 8.2 -4.2 Q 8.2 -6.4 10 -5 L 15 0 L 10 5 Q 8.2 6.4 8.2 4.2 L 8.2 1.9 L 3.4 1.9 L 3.4 9.6 Q 3.4 12 1 12 L -1 12 Q -3.4 12 -3.4 9.6 L -3.4 1.9 L -8.2 1.9 L -8.2 4.2 Q -8.2 6.4 -10 5 L -15 0";
 const RESIZE: &str = "M -13 0 L -7.4 -5.6 Q -5.5 -7 -5.5 -4.6 L -5.5 -2 L 5.5 -2 L 5.5 -4.6 Q 5.5 -7 7.4 -5.6 L 13 0 L 7.4 5.6 Q 5.5 7 5.5 4.6 L 5.5 2 L -5.5 2 L -5.5 4.6 Q -5.5 7 -7.4 5.6 L -13 0";
 
 /// Loader character for each material: length, how much it breathes, thickness, speed.
@@ -119,7 +125,8 @@ fn four(quarter: &str) -> Outline {
             path += &format!("{x} {y} ");
         }
     }
-    outline(&(path + "L -1.3 -1.3"))
+    let start: Vec<_> = quarter.split_whitespace().take(2).collect();
+    outline(&format!("{path}L {}", start.join(" ")))
 }
 
 /// Middle of the help bubble. Its point is the hot spot.
@@ -399,6 +406,7 @@ pub struct Look<'a> {
 impl Artist {
     pub fn new() -> Self {
         let r = outline(RESIZE);
+        let split = outline(SPLIT);
         let p = PATHS.map(outline);
         let [lens, disc, bubble] = round();
         Artist {
@@ -423,6 +431,10 @@ impl Artist {
                 p[6],
                 p[7],
                 p[8],
+                p[0],
+                four(FAT),
+                split,
+                turned(split, 90.0),
             ],
         }
     }
@@ -442,7 +454,8 @@ impl Artist {
         let place = Self::place(g, at, scale);
         std::array::from_fn(|i| {
             let (mut x, mut y) = (0.0, 0.0);
-            for (s, b) in self.shapes.iter().zip(&g.blend) {
+            for (n, b) in g.blend.iter().enumerate() {
+                let s = &self.shapes[if n == ALIAS { ARROW } else { n }];
                 x += s[i].0 * b.x as f32;
                 y += s[i].1 * b.x as f32;
             }
@@ -453,9 +466,10 @@ impl Artist {
     /// The ring and the plus or minus on the magnifier, where the plus folds into a minus. Also the bar across
     /// "not allowed" and the question mark on "help".
     fn sign(out: &mut PixmapMut, g: &Glide, at: (f32, f32), look: &Look) {
-        let [plus, minus, no, help] = [ZOOM_IN, ZOOM_OUT, NO, HELP].map(|s| (g.blend[s].x as f32).clamp(0.0, 1.0));
+        let [plus, minus, no, help, alias, column, row] =
+            [ZOOM_IN, ZOOM_OUT, NO, HELP, ALIAS, COLUMN, ROW].map(|s| (g.blend[s].x as f32).clamp(0.0, 1.0));
         let zoom = (plus + minus).min(1.0);
-        if zoom.max(no).max(help) < 0.02 {
+        if [zoom, no, help, alias, column, row].iter().all(|b| *b < 0.02) {
             return;
         }
         let place = Self::place(g, at, look.scale);
@@ -467,7 +481,14 @@ impl Artist {
             CONTRAST => mix(rgba(255, 255, 255, 1.0), rgba(0, 0, 0, 1.0), t),
             _ => mix(rgba(22, 22, 26, 1.0), rgba(255, 255, 255, 1.0), t),
         };
-        let mut line = |points: &[(f32, f32)], width: f32, alpha: f32| {
+        let halo = match look.material {
+            METAL => rgba(244, 247, 250, 1.0),
+            INK => mix(rgba(74, 20, 46, 1.0), rgba(255, 255, 255, 1.0), t),
+            CLAY => rgba(255, 226, 207, 1.0),
+            CONTRAST => mix(rgba(0, 0, 0, 1.0), rgba(255, 255, 255, 1.0), t),
+            _ => mix(rgba(255, 255, 255, 0.9), rgba(22, 22, 26, 0.8), t),
+        };
+        let mut draw = |points: &[(f32, f32)], width: f32, alpha: f32, color: Color| {
             if alpha < 0.02 {
                 return;
             }
@@ -478,11 +499,17 @@ impl Artist {
             }
             let mut color = color;
             color.apply_opacity(alpha.min(1.0));
-            let stroke = Stroke { width: width * look.scale, line_cap: LineCap::Round, ..Stroke::default() };
+            let stroke = Stroke { width: width * look.scale, line_cap: LineCap::Round, line_join: LineJoin::Round, ..Stroke::default() };
             if let Some(path) = pb.finish() {
                 out.stroke_path(&path, &solid(color), &stroke, Transform::identity(), None);
             }
         };
+        let shortcut = [(16.0, 6.5), (22.5, 0.0), (17.6, 0.0), (22.5, 0.0), (22.5, 4.9)];
+        draw(&shortcut, 5.0, alias, halo);
+        let mut line = |points: &[(f32, f32)], width: f32, alpha: f32| draw(points, width, alpha, color);
+        line(&shortcut, 2.0, alias);
+        line(&[(0.0, -8.0), (0.0, 8.0)], 1.5, column);
+        line(&[(-8.0, 0.0), (8.0, 0.0)], 1.5, row);
         let ring: Vec<_> = (0..=48).map(|i| (i as f32 / 48.0 * std::f32::consts::TAU).sin_cos()).map(|(s, c)| (c * 7.6, s * 7.6)).collect();
         line(&ring, 0.8, 0.4 * zoom);
         let long = 3.9 * zoom;

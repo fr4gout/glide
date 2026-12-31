@@ -1,7 +1,7 @@
 //! What the badges report, and the click sounds.
 
 use crate::fx::Part;
-use crate::shape::{GRAB, HAND, HOLD, OPEN, ZOOM_IN, ZOOM_OUT};
+use crate::shape::{ALIAS, CELL, COLUMN, GRAB, HAND, HOLD, OPEN, ROW, ZOOM_IN, ZOOM_OUT};
 use crate::{mic, settings};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -270,8 +270,19 @@ pub fn click(material: usize) {
 }
 
 /// Cursors that Chrome, Edge and apps made with them bring along. Windows has no such cursors and each
-/// browser numbers them differently, so they are known by their look: # dark, o light, . empty, + in between.
-const FOREIGN: [(usize, &[&[u8]]); 4] = [(ZOOM_IN, &MAGNIFIER_IN), (ZOOM_OUT, &MAGNIFIER_OUT), (OPEN, &OPEN_HAND), (GRAB, &GRABBING_HAND)];
+/// browser numbers them differently, so they are known by their look: # dark, o light, ^ inverted, . empty, + in between.
+const FOREIGN: [(usize, &[&[u8]]); 8] = [
+    (ZOOM_IN, &MAGNIFIER_IN),
+    (ZOOM_OUT, &MAGNIFIER_OUT),
+    (OPEN, &OPEN_HAND),
+    (GRAB, &GRABBING_HAND),
+    (ALIAS, &LINK_ARROW),
+    (CELL, &FAT_CROSS),
+    (COLUMN, &COLUMNS),
+    (ROW, &ROWS),
+];
+const GREY: u32 = 0x808080;
+const INVERTED: u32 = !GREY & 0xFFFFFF;
 const MAGNIFIER_IN: [&[u8]; 16] = [
     b"....####........",
     b"..##oooo##......",
@@ -354,12 +365,98 @@ const GRABBING_HAND: [&[u8]; 21] = [
     b"........#ooooooo#...",
     b".........#######....",
 ];
+const LINK_ARROW: [&[u8]; 24] = [
+    b"......................",
+    b"......................",
+    b"................oooooo",
+    b"................o####o",
+    b".......##........o###o",
+    b".......#o#......o####o",
+    b".......#oo#....o###o#o",
+    b".......#ooo#...o##o.oo",
+    b".......#oooo#..o#o....",
+    b".......#ooooo#..o#o...",
+    b".......#oooooo#..oo...",
+    b".......#ooooooo#......",
+    b".......#oooooooo#.....",
+    b".......#ooooooooo#....",
+    b".......#oooooo#####...",
+    b".......#ooo#oo#.......",
+    b".......#oo##oo#.......",
+    b".......#o#.##oo#......",
+    b".......##...#oo#......",
+    b".......#.....#oo#.....",
+    b".............#oo#.....",
+    b"..............#oo#....",
+    b"..............#oo#....",
+    b"...............##.....",
+];
+const FAT_CROSS: [&[u8]; 15] = [
+    b"....######.....",
+    b"....#oooo##....",
+    b"....#oooo##....",
+    b"....#oooo##....",
+    b"#####oooo#####.",
+    b"#oooooooooooo##",
+    b"#oooooooooooo##",
+    b"#oooooooooooo##",
+    b"#oooooooooooo##",
+    b"#####oooo######",
+    b".####oooo######",
+    b"....#oooo##....",
+    b"....#oooo##....",
+    b"....#######....",
+    b".....######....",
+];
+const COLUMNS: [&[u8]; 17] = [
+    b".........^.^.........",
+    b".........^.^.........",
+    b".........^.^.........",
+    b".........^.^.........",
+    b".........^.^.........",
+    b"...^.....^.^.....^...",
+    b"..^^.....^.^.....^^..",
+    b".^^......^.^......^^.",
+    b"^^^^^^^..^.^..^^^^^^^",
+    b".^^......^.^......^^.",
+    b"..^^.....^.^.....^^..",
+    b"...^.....^.^.....^...",
+    b".........^.^.........",
+    b".........^.^.........",
+    b".........^.^.........",
+    b".........^.^.........",
+    b".........^.^.........",
+];
+const ROWS: [&[u8]; 21] = [
+    b"........^........",
+    b".......^^^.......",
+    b"......^^^^^......",
+    b".....^^.^.^^.....",
+    b"........^........",
+    b"........^........",
+    b"........^........",
+    b".................",
+    b".................",
+    b"^^^^^^^^^^^^^^^^^",
+    b".................",
+    b"^^^^^^^^^^^^^^^^^",
+    b".................",
+    b".................",
+    b"........^........",
+    b"........^........",
+    b"........^........",
+    b".....^^.^.^^.....",
+    b"......^^^^^......",
+    b".......^^^.......",
+    b"........^........",
+];
 
 /// How many of 32 by 32 pixels, drawn over mid grey, differ from one of the pictures above.
 fn differs(px: &[u32; 1024], picture: &[&[u8]]) -> usize {
     let wrong = |(i, p): (usize, &u32)| {
         let want = picture.get(i / 32).and_then(|row| row.get(i % 32)).unwrap_or(&b'.');
         let is = match p >> 8 & 255 {
+            _ if p & 0xFFFFFF == INVERTED => b'^',
             0..64 => b'#',
             193.. => b'o',
             _ => b'.',
@@ -374,7 +471,7 @@ fn foreign(px: &[u32; 1024]) -> Option<usize> {
     let best = FOREIGN.iter().map(|f| (differs(px, f.1), f.0)).min()?;
     // ponytail: strict, so that nothing else is taken for one of these. At 300% scaling Windows blurs them too
     // much and the normal cursor stays; compare at the full size if someone misses them there.
-    (best.0 <= if best.1 >= OPEN { 44 } else { 24 }).then_some(best.1)
+    (best.0 <= if matches!(best.1, OPEN | GRAB) { 44 } else { 24 }).then_some(best.1)
 }
 
 /// Looks at a cursor that is not one of Windows' own.
@@ -390,7 +487,7 @@ pub fn stranger(cursor: HCURSOR) -> Option<usize> {
         let dc = CreateCompatibleDC(null_mut());
         let old = SelectObject(dc, bitmap);
         let px = &mut *(bits as *mut [u32; 1024]);
-        px.fill(0x808080);
+        px.fill(GREY);
         let drawn = DrawIconEx(dc, 0, 0, cursor, 32, 32, 0, null_mut(), DI_NORMAL) != 0;
         GdiFlush();
         let found = if drawn { foreign(px) } else { None };
@@ -420,7 +517,7 @@ mod tests {
                 let found: Vec<_> = all.map(stranger).collect();
                 let count = FOREIGN.map(|f| found.iter().filter(|s| **s == Some(f.0)).count());
                 println!("{size}: {} cursors, {count:?}", found.len());
-                assert_eq!(count, [1; 4], "at {size}");
+                assert_eq!(count, [1; FOREIGN.len()], "at {size}");
             }
         }
     }
