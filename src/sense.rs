@@ -271,7 +271,7 @@ pub fn click(material: usize) {
 
 /// Cursors that Chrome, Edge and apps made with them bring along. Windows has no such cursors and each
 /// browser numbers them differently, so they are known by their look: # dark, o light, ^ inverted, . empty, + in between.
-const FOREIGN: [(usize, &[&[u8]]); 8] = [
+const FOREIGN: [(usize, &[&[u8]]); 10] = [
     (ZOOM_IN, &MAGNIFIER_IN),
     (ZOOM_OUT, &MAGNIFIER_OUT),
     (OPEN, &OPEN_HAND),
@@ -280,6 +280,8 @@ const FOREIGN: [(usize, &[&[u8]]); 8] = [
     (CELL, &FAT_CROSS),
     (COLUMN, &COLUMNS),
     (ROW, &ROWS),
+    (OPEN, &FIREFOX_OPEN_HAND),
+    (GRAB, &FIREFOX_GRABBING_HAND),
 ];
 const GREY: u32 = 0x808080;
 const INVERTED: u32 = !GREY & 0xFFFFFF;
@@ -449,6 +451,56 @@ const ROWS: [&[u8]; 21] = [
     b"......^^^^^......",
     b".......^^^.......",
     b"........^........",
+];
+const FIREFOX_OPEN_HAND: [&[u8]; 23] = [
+    b".......................",
+    b".......................",
+    b".......................",
+    b".......................",
+    b".......................",
+    b".......................",
+    b".......................",
+    b"..............##.......",
+    b"..........##.#oo###....",
+    b".........#oo##oo#oo#...",
+    b".........#oo##oo#oo#.#.",
+    b"..........#oo#oo#oo##o#",
+    b"..........#oo#oo#oo#oo#",
+    b"........##.#ooooooo#oo#",
+    b".......#oo##oooooooooo#",
+    b".......#ooo#ooooooooo#.",
+    b"........#oooooooooooo#.",
+    b".........#ooooooooooo#.",
+    b".........#oooooooooo#..",
+    b"..........#ooooooooo#..",
+    b"...........#ooooooo#...",
+    b"............#oooooo#...",
+    b"............#oooooo#...",
+];
+const FIREFOX_GRABBING_HAND: [&[u8]; 23] = [
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"......................",
+    b"...........##.##.##...",
+    b"..........#oo#oo#oo##.",
+    b"..........#oooooooo#o#",
+    b"...........#ooooooooo#",
+    b"..........##ooooooooo#",
+    b".........#ooooooooooo#",
+    b".........#oooooooooo#.",
+    b"..........#ooooooooo#.",
+    b"...........#ooooooo#..",
+    b"............#oooooo#..",
+    b"............#oooooo#..",
 ];
 
 /// How many of 32 by 32 pixels, drawn over mid grey, differ from one of the pictures above.
