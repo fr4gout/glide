@@ -236,19 +236,29 @@ impl Behind {
 const BEVEL: f32 = 7.5;
 const THROW: f32 = 15.0;
 
+type Side = ((f32, f32), (f32, f32), f32);
+
+fn sides(edge: &[(f32, f32)]) -> Vec<Side> {
+    let before = edge.iter().cycle().skip(edge.len() - 1);
+    before
+        .zip(edge)
+        .map(|(&a, b)| {
+            let (x, y) = (b.0 - a.0, b.1 - a.1);
+            (a, (x, y), 1.0 / (x * x + y * y).max(1e-6))
+        })
+        .collect()
+}
+
 /// For a point inside the outline: the direction to the nearest edge, scaled by how strongly it bends.
-fn bend(p: (f32, f32), edge: &[(f32, f32)], bevel: f32) -> (f32, f32) {
+fn bend(p: (f32, f32), sides: &[Side], bevel: f32) -> (f32, f32) {
     let (mut best, mut to) = (f32::MAX, (0.0, 0.0));
-    let mut a = edge[edge.len() - 1];
-    for &b in edge {
-        let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-        let u = (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / (ex * ex + ey * ey).max(1e-6)).clamp(0.0, 1.0);
+    for &(a, (ex, ey), k) in sides {
+        let u = (((p.0 - a.0) * ex + (p.1 - a.1) * ey) * k).clamp(0.0, 1.0);
         let d = (a.0 + ex * u - p.0, a.1 + ey * u - p.1);
         let q = d.0 * d.0 + d.1 * d.1;
         if q < best {
             (best, to) = (q, d);
         }
-        a = b;
     }
     let d = best.sqrt();
     let k = (1.0 - (d / bevel).min(1.0)).powi(2) / d.max(0.35);
@@ -312,10 +322,18 @@ fn surface(
     let q = (scale / 1.4).ceil().max(1.0) as usize;
     let (gw, gh) = ((x1 - x0) / q + 2, (y1 - y0) / q + 2);
     let mask = inside.data();
+    let sides = sides(edge);
+    let seen = |x: usize, y: usize| {
+        let (x1, y1) = ((x + q).min(w), (y + q).min(h));
+        (y.saturating_sub(q - 1)..y1).any(|y| (x.saturating_sub(q - 1)..x1).any(|x| mask[y * w + x] != 0))
+    };
     let mut grid: Vec<(f32, f32)> = (0..gw * gh)
         .map(|n| {
             let (x, y) = (x0 + n % gw * q, y0 + n / gw * q);
-            let slope = bend((x as f32 + 0.5, y as f32 + 0.5), edge, bevel.0);
+            if bevel.1 == 0 && !seen(x, y) {
+                return (0.0, 0.0);
+            }
+            let slope = bend((x as f32 + 0.5, y as f32 + 0.5), &sides, bevel.0);
             // just outside, the nearest edge lies the other way
             let out = bevel.1 > 0 && (x >= w || y >= h || mask[y * w + x] == 0);
             if out { (-slope.0, -slope.1) } else { slope }
@@ -612,6 +630,7 @@ mod tests {
             let (side, f) = (u as i32, u.fract() * 60.0);
             [(f, 0.0), (60.0, f), (60.0 - f, 60.0), (0.0, 60.0 - f)][side as usize]
         });
+        let square = sides(&square);
         assert_eq!(bend((30.0, 30.0), &square, BEVEL), (0.0, -0.0));
         let near = bend((58.0, 30.0), &square, BEVEL);
         assert!(near.0 > 0.4 && near.1.abs() < 0.01, "{near:?}");
