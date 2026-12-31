@@ -59,6 +59,8 @@ const PATHS: [&str; 9] = [
     "M -8.2 1 L -8.2 -3 Q -8.2 -5.2 -6.1 -5.2 Q -4 -5.2 -4 -2.6 L -3.8 -4.4 Q -3.8 -6.6 -1.7 -6.6 Q .4 -6.6 .4 -3.4 L .6 -4.2 Q .6 -6.4 2.7 -6.4 Q 4.8 -6.4 4.8 -3 Q 5 -5.4 7 -5.4 Q 9 -5.4 9 -3.2 L 9 4 Q 9 12 .5 12 Q -4.5 12 -7 8.6 L -10.6 3.6 Q -11.6 1.4 -10 .8 Q -8.8 .4 -8.2 1",
     "M -.4 5 Q 2 5 2.4 7.6 Q 2.8 5.6 4.8 5.6 Q 6.8 5.6 7 8.2 Q 7.4 6.6 9.2 6.6 Q 11 6.6 11.2 9.4 Q 11.6 8.2 12.8 8.2 Q 14.6 8.2 14.6 11 L 14.4 18 Q 14 27.6 5 27.6 Q -1.6 27.6 -4.8 22.6 L -8.6 17.6 Q -9.8 15.4 -8 14.6 Q -5.8 13.8 -4 16 L -3 17 L -3 8 Q -3 5 -.4 5",
 ];
+const SHARP: &str =
+    "M 0 0 Q 0 0 0 0 L 24.8 20.3 Q 24.8 20.3 24.8 20.3 L 12.6 21.2 Q 11.6 21.3 10.8 22.2 L 2 30.4 Q 2 30.4 2 30.4 L 0 0 Q 0 0 0 0";
 /// The upper quarter of the four arrows and of the crosshair.
 const ARM: &str =
     "-1.9 -1.9 L -1.9 -8.2 L -4.4 -8.2 Q -6 -8.4 -4.9 -9.6 L -1 -13.6 Q 0 -14.6 1 -13.6 L 4.9 -9.6 Q 6 -8.4 4.4 -8.2 L 1.9 -8.2 L 1.9 -1.9";
@@ -107,6 +109,25 @@ fn outline(d: &str) -> Outline {
         let u = ((at - before) / len(&poly[seg..seg + 2]).max(1e-6)).min(1.0);
         (a.0 + (b.0 - a.0) * u, a.1 + (b.1 - a.1) * u)
     })
+}
+
+fn arrow(corners: f32) -> Outline {
+    let words = SHARP.split_whitespace().zip(PATHS[ARROW].split_whitespace());
+    let path: Vec<String> = words
+        .map(|(sharp, round)| match (sharp.parse::<f32>(), round.parse::<f32>()) {
+            (Ok(a), Ok(b)) => (a + (b - a) * corners).to_string(),
+            _ => round.to_string(),
+        })
+        .collect();
+    let mut o = outline(&path.join(" "));
+    let pull = (1.0 - corners * 5.0).max(0.0);
+    for (x, y) in [(24.8, 20.3), (2.0, 30.4)] {
+        let far = |p: &(f32, f32)| (p.0 - x).hypot(p.1 - y);
+        if let Some(p) = o.iter_mut().min_by(|a, b| far(a).total_cmp(&far(b))) {
+            *p = (p.0 + (x - p.0) * pull, p.1 + (y - p.1) * pull);
+        }
+    }
+    o
 }
 
 /// A quarter, repeated all the way around.
@@ -390,6 +411,7 @@ fn surface(
 
 pub struct Artist {
     shapes: [Outline; SHAPES],
+    corners: u32,
 }
 
 pub struct Look<'a> {
@@ -410,6 +432,7 @@ impl Artist {
         let p = PATHS.map(outline);
         let [lens, disc, bubble] = round();
         Artist {
+            corners: 100,
             shapes: [
                 p[0],
                 p[1],
@@ -436,6 +459,13 @@ impl Artist {
                 split,
                 turned(split, 90.0),
             ],
+        }
+    }
+
+    pub fn round(&mut self, corners: u32) {
+        if corners != self.corners {
+            self.corners = corners;
+            self.shapes[ARROW] = arrow(corners as f32 / 100.0);
         }
     }
 
@@ -649,6 +679,16 @@ mod tests {
             let (left, top) = tip.fold((px, px), |m, p| (m.0.min(p.0), m.1.min(p.1)));
             let off = (left as f32 - o).abs().max((top as f32 - o).abs());
             assert!(off <= 1.0 + size, "tip is {off} px off at size {size}");
+        }
+    }
+
+    #[test]
+    fn corners_go_from_sharp_to_round() {
+        assert_eq!(arrow(1.0), outline(PATHS[ARROW]));
+        for tip in [(0.0, 0.0), (24.8, 20.3), (2.0, 30.4f32)] {
+            let gap = |corners| arrow(corners).iter().map(|p| (p.0 - tip.0).hypot(p.1 - tip.1)).fold(f32::MAX, f32::min);
+            assert!(gap(0.0) < 0.01, "{tip:?}: {}", gap(0.0));
+            assert!(gap(0.0) < gap(0.5) && gap(0.5) < gap(1.0) && gap(1.0) < gap(1.5), "{tip:?}: {:?}", [0.0, 0.5, 1.0, 1.5].map(gap));
         }
     }
 

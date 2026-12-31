@@ -350,6 +350,8 @@ unsafe fn run() {
                 }
             }
             let material = if is(settings::CONTRAST) { CONTRAST } else { get(settings::MATERIAL) as usize };
+            let corners = get(settings::CORNERS);
+            artist.round(corners);
             let bend_wanted = material == GLASS && is(settings::BEND);
             let still = is(settings::SHARE);
             // recordings see us, screenshots do not. Nor do recordings when a picture stands in or the glass
@@ -383,7 +385,7 @@ unsafe fn run() {
             let stand_in = place == Place::Above && is(settings::ON) && !asked;
             // not while sharing: the menu would stay in the picture afterwards
             let menu_bend = stand_in && bend_wanted && !still;
-            let costume = (still || stand_in).then(|| (material, get(settings::SIZE), scale.to_bits(), dark, menu_bend));
+            let costume = (still || stand_in).then(|| (material, corners, get(settings::SIZE), scale.to_bits(), dark, menu_bend));
             if (shape.is_some() || stand_in) && worn != Some(costume) {
                 for (_, shape, id) in known {
                     SetSystemCursor(costume.map_or_else(|| blank(), |_| picture(&mut artist, shape, material, scale, dark)), id);
@@ -476,7 +478,7 @@ unsafe fn run() {
                 held,
                 size.to_bits(),
                 scale.to_bits(),
-                material,
+                (material, corners),
                 dark,
                 secs,
                 parts.clone(),

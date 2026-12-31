@@ -129,6 +129,7 @@ input[type=checkbox]:checked::after{transform:translateX(18px);background:var(--
   <div class="page">
    <div class="s seg mats" data-pick="material" role="group" aria-label="Material"></div>
    <label class="s slide" data-slide="size"><b>Size</b><output></output><input type="range" min="50" max="300" step="5" aria-label="Size"></label>
+   <label class="s slide" data-slide="corners"><b>Corners</b><output></output><input type="range" min="0" max="150" step="5" aria-label="Corners" style="cursor:default"></label>
    <div class="s rows"><label class="row"><span>High contrast<small>Black and white, easy to see on anything</small></span><input type="checkbox" data-key="contrast"></label><label class="row" id="bendRow"><span>Bend what is behind<small>Real glass, uses a little more power</small></span><input type="checkbox" data-key="bend"></label><label class="row"><span>Breathe when still<small>A slow, tiny swell while the mouse rests</small></span><input type="checkbox" data-key="breathe"></label><label class="row"><span>Fade during videos<small>Comes back as soon as you move</small></span><input type="checkbox" data-key="video"></label></div>
   </div>
   <div class="page">
@@ -164,12 +165,12 @@ const BIG=location.pathname==='/window',$=i=>document.getElementById(i);
 (BIG?$('panel'):$('win')).remove();
 const all=(q,r=document)=>[...r.querySelectorAll(q)],P=$('panel'),say=(id,t)=>{const e=$(id);if(e&&e.textContent!==t)e.textContent=t};
 const send=m=>window.ipc?.postMessage(m);
-const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,keys:1,key_glide:1,key_size:1,key_focus:1,key_mic:1,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
+const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,corners:100,keys:1,key_glide:1,key_size:1,key_focus:1,key_mic:1,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
 const NAMES={material:['Glass','Metal','Ink','Clay'],feel:['Crisp','Smooth','Liquid'],mic:['Off','Muted','Always'],look:['Windows','Light','Dark'],share:['Screen','One window'],tab:['Cursor','Motion','Badges','App']};
 const BADGES=['mic','typing','caps','lang','copied'],used={},later={};
 let end=0;
 const put=(k,v)=>{st[k]=v;used[k]=performance.now();if(k==='look'&&v){st.dark=+(v===2);used.dark=used.look}
- if(k!=='tab'){clearTimeout(later[k]);later[k]=setTimeout(()=>send(k==='startup'?`startup ${v}`:`set ${k} ${v}`),k==='size'||k==='strength'?50:0)}sync()};
+ if(k!=='tab'){clearTimeout(later[k]);later[k]=setTimeout(()=>send(k==='startup'?`startup ${v}`:`set ${k} ${v}`),k==='size'||k==='strength'||k==='corners'?50:0)}sync()};
 
 all('[data-pick]').forEach(b=>{const k=b.dataset.pick;b.style.setProperty('--n',NAMES[k].length);b.innerHTML='<i></i>'+NAMES[k].map(n=>`<button>${k==='material'?`<img src="/big-${n.toLowerCase()}.png" alt="">`:''}${n}</button>`).join('');all('button',b).forEach((x,i)=>x.onclick=()=>{if(k==='material')st.contrast=0;put(k,i)})});
 all('[data-slide]').forEach(b=>b.querySelector('input').oninput=e=>put(b.dataset.slide,+e.target.value));
