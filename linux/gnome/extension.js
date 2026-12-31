@@ -14,6 +14,7 @@ import {getMixerControl} from 'resource:///org/gnome/shell/ui/status/volume.js';
 import {materials, feels} from './options.js';
 import {CursorMatcher} from './cursorMatcher.js';
 
+const tickMs = 10;
 const monotonic = () => Math.floor(GLib.get_monotonic_time() / 1000);
 const buttons = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK | Clutter.ModifierType.BUTTON3_MASK;
 
@@ -99,9 +100,25 @@ export default class GlideExtension extends Extension {
     }
 
     _toggleFocus() {
-        this._duration = 60 * this._settings.get_int('focus');
-        this._end = this._end ? 0 : monotonic() + 1000 * this._duration;
+        if (this._focusTimer) {
+            this._cancelFocus();
+        } else {
+            this._duration = 60 * this._settings.get_int('focus');
+            this._end = monotonic() + 1000 * this._duration;
+            this._focusTimer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 1000 * this._duration, () => {
+                this._focusTimer = this._end = 0;
+                this._focusLabel();
+                Main.notify('Glide', 'Focus complete');
+                return GLib.SOURCE_REMOVE;
+            });
+        }
         this._focusLabel();
+    }
+
+    _cancelFocus() {
+        if (this._focusTimer)
+            GLib.Source.remove(this._focusTimer);
+        this._focusTimer = this._end = 0;
     }
 
     _clearShortcuts() {
@@ -192,7 +209,7 @@ export default class GlideExtension extends Extension {
             this._lastButtons = 0;
             this._cursorMatcher = new CursorMatcher();
             this._cursorChanged = this._tracker.connect('cursor-changed', () => {
-                this._cursorMatcher?.invalidate(this._tracker.get_sprite());
+                this._cursorMatcher?.invalidate();
             });
             const cursorPrefsChanged = () => {
                 this._cursorMatcher?.destroy();
@@ -256,7 +273,7 @@ export default class GlideExtension extends Extension {
                         this._actor.hide();
                 }
             });
-            this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, 10, () => {
+            this._timer = GLib.timeout_add(GLib.PRIORITY_DEFAULT, tickMs, () => {
                 try {
                     this._tick();
                 } catch (e) {
@@ -342,7 +359,9 @@ export default class GlideExtension extends Extension {
         const now = monotonic();
         this._checkPointer();
         if (this._busy) {
-            if (now - this._sent > 350)
+            // Count dispatched ticks only. Shell stalls also block async reads.
+            this._responseWait += tickMs;
+            if (this._responseWait > 350)
                 throw new Error('Glide renderer stopped responding');
             return;
         }
@@ -384,11 +403,6 @@ export default class GlideExtension extends Extension {
                 language |= letter.charCodeAt(0) << (8 * i);
         }
         const seconds = Math.max(0, Math.ceil((this._end - now) / 1000));
-        if (this._end && !seconds) {
-            this._end = 0;
-            this._focusLabel();
-            Main.notify('Glide', 'Focus complete');
-        }
         const rect = global.display.get_monitor_geometry(monitor);
         const key = [x, y, rect.x + rect.width, rect.y + rect.height, shape,
             ...this._look, flags, this._wheel, seconds, this._duration, language].join(' ');
@@ -400,6 +414,7 @@ export default class GlideExtension extends Extension {
         this._clicked = false;
         this._busy = true;
         this._sent = now;
+        this._responseWait = 0;
         this._frame((now - this._startTime) % 2000000000 + ' ' + key + '\n', this._cancel, shape);
     }
 
@@ -487,6 +502,7 @@ export default class GlideExtension extends Extension {
     }
 
     disable() {
+        this._cancelFocus();
         this._settings.disconnect(this._changed);
         this._clearShortcuts();
         this._stop();

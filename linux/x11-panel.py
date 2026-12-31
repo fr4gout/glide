@@ -20,6 +20,7 @@ class Panel(Gtk.ApplicationWindow):
         schema = Gio.SettingsSchemaSource.new_from_directory(str(ROOT / 'schemas'), None, False)
         self.settings = Gio.Settings.new_full(schema.lookup('org.gnome.shell.extensions.glide', False), None, None)
         self.worker = None
+        self.closed = False
         grid = Gtk.Grid(column_spacing=28, row_spacing=12, margin=20)
         self.add(grid)
 
@@ -53,26 +54,38 @@ class Panel(Gtk.ApplicationWindow):
         self.show_all()
         self.enabled.set_active(True)
 
-    def stop(self, *_):
-        if self.worker:
+    def stop(self, window=None):
+        if window is self:
+            self.closed = True
+        if self.worker and not self.worker.stdin.closed:
             try:
                 self.worker.stdin.close()
             except BrokenPipeError:
                 pass
-            self.worker = None
 
     def check(self, worker):
         if worker.poll() is None:
             return True
         if worker is self.worker:
-            self.stop()
+            self.worker = None
+            if self.closed:
+                return False
+            if worker.stdin.closed and self.enabled.get_active():
+                self.sync()
+                return False
             self.enabled.set_active(False)
             self.status.set_text(worker.stderr.read().strip() or 'Glide stopped.')
         return False
 
     def sync(self, *_):
+        if self.closed:
+            return
         if not self.enabled.get_active():
             self.stop()
+            return
+        # EOF requests shutdown. Only check() can confirm selection release.
+        if self.worker and self.worker.stdin.closed:
+            self.status.set_text('Restarting Glide…')
             return
         if not self.worker:
             self.worker = subprocess.Popen([str(ROOT / 'Glide'), '--x11', '--panel'],

@@ -167,7 +167,9 @@ async function readSprite(sprite) {
 export class CursorMatcher {
     constructor() {
         this._cancel = new Gio.Cancellable();
-        this._cache = new WeakMap();
+        // Keep the active GJS texture wrapper alive between frames. Losing it
+        // would trigger another readback and reset motion during a shake.
+        this._current = null;
         this._lastRead = 0;
         this._index = null;
         this._inFlight = false;
@@ -179,10 +181,8 @@ export class CursorMatcher {
     }
 
     // A compositor may reuse a texture object while its pixels change.
-    invalidate(sprite) {
-        if (sprite && sprite === this._observed)
-            this._cache.delete(sprite);
-        this._observed = sprite;
+    invalidate() {
+        this._current = null;
     }
 
     lookup(sprite, hot) {
@@ -191,8 +191,8 @@ export class CursorMatcher {
         if (w <= 0 || h <= 0 || w > MAX_DIMENSION || h > MAX_DIMENSION)
             return null;
         const geometry = `${w}:${h}:${x}:${y}`;
-        const cached = this._cache.get(sprite);
-        if (cached?.geometry === geometry) {
+        const cached = this._current;
+        if (cached?.sprite === sprite && cached.geometry === geometry) {
             return {visible: cached.visible, shape: cached.signature === null ? null : this._index?.get(cached.signature) ?? null};
         }
         const now = GLib.get_monotonic_time();
@@ -201,11 +201,10 @@ export class CursorMatcher {
         if (this._inFlight || now - this._lastRead < 50000) return null;
         this._inFlight = true;
         this._lastRead = now;
-        this._observed = sprite;
-        const entry = {geometry, visible: null, signature: null};
-        this._cache.set(sprite, entry);
+        const entry = {sprite, geometry, visible: null, signature: null};
+        this._current = entry;
         readSprite(sprite).then(bytes => {
-            if (this._cancel.is_cancelled() || this._cache.get(sprite) !== entry || !bytes) return;
+            if (this._cancel.is_cancelled() || this._current !== entry || !bytes) return;
             entry.visible = false;
             for (let i = 3; i < bytes.length; i += 4) {
                 if (bytes[i] !== 0) { entry.visible = true; break; }

@@ -118,6 +118,26 @@ try:
     lib.XDefaultRootWindow.restype = c.c_ulong
     lib.XInternAtom.restype = c.c_ulong
     root = c.c_ulong(lib.XDefaultRootWindow(d))
+    # A client can hide its pointer with an unnamed, fully transparent cursor.
+    window = lib.XCreateSimpleWindow(d, root, 0, 0, 800, 600, 0, 0, 0)
+    blank = lib.XCreateBitmapFromData(d, root, b'\0', 1, 1)
+    color = (c.c_ulong * 4)()
+    hidden = lib.XCreatePixmapCursor(d, blank, blank, color, color, 0, 0)
+    lib.XDefineCursor(d, window, hidden)
+    lib.XMapRaised(d, window)
+    lib.XSync(d, 0)
+    def wait_state(state):
+        for _ in range(60):
+            if state in info():
+                return
+            time.sleep(.05)
+        raise AssertionError(state)
+    wait_state('IsUnMapped')
+    lib.XDestroyWindow(d, window)
+    lib.XSync(d, 0)
+    wait_state('IsViewable')
+    print('Transparent cursor and recovery passed')
+
     def prop(key, kind, value):
         atom = c.c_ulong(lib.XInternAtom(d, key, 0))
         data = c.c_ulong(value)
@@ -143,11 +163,23 @@ kill "$app"
 if test -e "$XDG_DATA_HOME/applications/glide-x11.desktop"; then
     /usr/bin/python3 "$XDG_DATA_HOME/glide/x11-panel.py" >"$HOME/panel.log" 2>&1 &
     panel=$!
-    sleep 1
-    kill -0 "$panel" || { cat "$HOME/panel.log"; exit 1; }
-    xwininfo -root -tree | grep 'Glide cursor'
+    wait_overlay() {
+        for i in {1..60}; do
+            if [[ $1 == present ]] && ! kill -0 "$panel" 2>/dev/null; then break; fi
+            tree=$(xwininfo -root -tree) || return 1
+            if [[ $tree == *"Glide cursor"* ]]; then
+                if [[ $1 == present ]]; then return 0; fi
+            elif [[ $1 == absent ]]; then
+                return 0
+            fi
+            sleep .1
+        done
+        echo "Expected Glide cursor to be $1" >&2
+        cat "$HOME/panel.log" >&2
+        return 1
+    }
+    wait_overlay present
     kill "$panel"
-    sleep .4
-    if xwininfo -root -tree | grep 'Glide cursor'; then exit 1; fi
+    wait_overlay absent
 fi
 TEST

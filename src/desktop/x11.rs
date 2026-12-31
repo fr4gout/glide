@@ -24,6 +24,12 @@ use x11rb::{
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
+fn current_cursor(c: &RustConnection) -> Result<Option<usize>> {
+    let image = c.xfixes_get_cursor_image_and_name()?.reply()?;
+    // Applications can hide the pointer with an unnamed transparent ARGB cursor.
+    Ok(image.cursor_image.iter().any(|pixel| pixel >> 24 != 0).then(|| cursor(&image.name)))
+}
+
 fn cursor(name: &[u8]) -> usize {
     match name {
         b"pointer" | b"hand1" | b"hand2" => HAND,
@@ -377,7 +383,7 @@ pub fn run() -> Result<()> {
         return Err("Another Glide instance is running".into());
     }
     c.xfixes_select_cursor_input(root, CursorNotifyMask::DISPLAY_CURSOR)?.check()?;
-    let mut kind = cursor(&c.xfixes_get_cursor_image_and_name()?.reply()?.name);
+    let mut kind = current_cursor(&c)?;
     // Keep core polling as a fallback for older X servers; failure to observe
     // XI2 events must never disable the native pointer or block the desktop.
     let mut pointer = match PointerEvents::subscribe(&c, root) {
@@ -407,13 +413,12 @@ pub fn run() -> Result<()> {
                 _ => {}
             }
         }
+        let mut cursor_changed = false;
         while let Some(event) = c.poll_for_event()? {
             match event {
                 Event::SelectionClear(_) => return Ok(()),
                 Event::Error(e) => return Err(format!("X11 error: {e:?}").into()),
-                Event::XfixesCursorNotify(e) => {
-                    kind = if e.name == NONE { ARROW } else { cursor(&c.get_atom_name(e.name)?.reply()?.name) };
-                }
+                Event::XfixesCursorNotify(_) => cursor_changed = true,
                 Event::XinputRawButtonPress(e) => pointer.button(&e),
                 Event::XinputRawMotion(e) => pointer.motion(&e),
                 Event::XinputHierarchy(_) | Event::XinputDeviceChanged(_) if pointer.smooth => {
@@ -423,6 +428,9 @@ pub fn run() -> Result<()> {
                 }
                 _ => {}
             }
+        }
+        if cursor_changed {
+            kind = current_cursor(&c)?;
         }
         if ms < checked || ms - checked >= 1000 {
             if (c.get_selection_owner(manager)?.reply()?.owner != NONE) != composited {
@@ -436,14 +444,14 @@ pub fn run() -> Result<()> {
             suspended = fullscreen.active(&c, root)?;
             next_check = ms + 150;
         }
-        if suspended {
+        let Some(kind) = kind.filter(|_| !suspended) else {
             pointer.reset();
             pressed = 0;
             overlay.restore(&c, root)?;
             idle = false;
             thread::sleep(Duration::from_millis(50));
             continue;
-        }
+        };
         let p = c.query_pointer(root)?.reply()?;
         if !p.same_screen {
             return Err("Multiple independent X screens are unsupported".into());
