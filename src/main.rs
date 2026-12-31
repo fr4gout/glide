@@ -288,7 +288,7 @@ unsafe fn run() {
         let (mut parts, mut screen) = (vec![], RECT { left: 0, top: 0, right: 0, bottom: 0 });
         let start = Instant::now();
         let (mut last, mut checked) = (0.0, -1.0);
-        let (mut place, mut calm, mut hidden, mut dark) = (Place::Desktop, false, false, false);
+        let (mut game, mut calm, mut hidden, mut dark) = (false, false, false, false);
         let (mut bending, mut waiting, mut tick_until) = (None, None::<f64>, 0.0);
         let (mut dragged, mut scrolled) = ((0.0, 0.0), -1.0);
         let mut seen = None;
@@ -334,7 +334,7 @@ unsafe fn run() {
                     (keyboard, switches) = (layout, now_on);
                     shortcuts(hwnd, layout);
                 }
-                place = place_of(at);
+                game = fullscreen_game();
                 calm = animations_off();
                 video = is(settings::VIDEO) && video_playing();
                 parts = news.parts(now);
@@ -343,6 +343,7 @@ unsafe fn run() {
                     w.stay_on_top();
                 }
             }
+            let place = if game { Place::Game } else { place_of(at) };
             if now > ask_at {
                 ask_at = now + 24.0 * 3600.0;
                 if is(settings::UPDATES) {
@@ -638,12 +639,13 @@ unsafe fn animations_off() -> bool {
     }
 }
 
+unsafe fn fullscreen_game() -> bool {
+    let mut state = 0;
+    unsafe { SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN }
+}
+
 unsafe fn place_of(at: POINT) -> Place {
     unsafe {
-        let mut state = 0;
-        if SHQueryUserNotificationState(&mut state) == 0 && state == QUNS_RUNNING_D3D_FULL_SCREEN {
-            return Place::Game;
-        }
         // GetWindowBand is undocumented; if it ever goes away we just skip this check
         let user32 = GetModuleHandleW(w!("user32.dll"));
         let Some(f) = GetProcAddress(user32, c"GetWindowBand".as_ptr() as _) else {
