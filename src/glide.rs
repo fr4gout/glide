@@ -1,6 +1,6 @@
 //! The motion: where the drawn cursor is, given where the real one is. No Windows code here.
 
-use crate::shape::{ARROW, DROP, LOADER, SHAPES, TEXT, TICK};
+use crate::shape::{ARROW, DROP, HAND, HOLD, LOADER, SHAPES, TEXT, TICK};
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -147,8 +147,9 @@ impl Glide {
 
         self.snap = if i.clicked { SNAP_SECS } else { self.snap - dt };
         if i.shape != self.shown {
+            let grip = matches!((self.shown, i.shape), (HAND, HOLD) | (HOLD, HAND));
             self.shown = i.shape;
-            self.droplet = if i.calm { 0.0 } else { DROPLET_SECS };
+            self.droplet = if i.calm || grip { 0.0 } else { DROPLET_SECS };
         }
         self.droplet -= dt;
         let shape = if self.droplet > 0.0 { DROP } else { self.shown };
@@ -165,7 +166,7 @@ impl Glide {
         let amount = if moves { (v / 5000.0).min(0.34) * feel.stretch } else { 0.0 };
         let axis = 2.0 * self.y.v.atan2(self.x.v);
         let lean = (self.x.v / i.scale / 85.0).clamp(-18.0, 18.0) * feel.stretch.min(1.0);
-        let lean = if moves && shape < TEXT { lean } else { 0.0 };
+        let lean = if moves && (shape < TEXT || shape == HOLD) { lean } else { 0.0 };
 
         let (n, h) = substeps(dt);
         for _ in 0..n {
@@ -355,6 +356,20 @@ mod tests {
         i.calm = true;
         g.step(&i, &feel(2, 0, true, 1.0), 0.016);
         assert_eq!(g.x.x, 500.0);
+    }
+
+    #[test]
+    fn the_hand_closes_without_turning_into_a_drop() {
+        let mut g = Glide::new(0.0, 0.0);
+        let mut i = input(0.0);
+        i.shape = HAND;
+        (0..200).for_each(|_| g.step(&i, &feel(1, 0, true, 1.0), 0.007));
+        i.shape = HOLD;
+        for _ in 0..200 {
+            g.step(&i, &feel(1, 0, true, 1.0), 0.007);
+            assert!(g.blend[DROP].x.abs() < 0.001);
+        }
+        assert!(g.at_rest() && g.blend[HOLD].x > 0.99);
     }
 
     #[test]

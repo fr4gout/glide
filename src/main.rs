@@ -442,6 +442,7 @@ unsafe fn run() {
             let clicks = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|k| GetAsyncKeyState(k as i32) as u16);
             let held = clicks.iter().any(|c| c & 0x8000 != 0);
             let clicked = clicks.iter().any(|c| c & 1 != 0);
+            let shape = if shape == HAND && clicks[0] & 0x8000 != 0 { HOLD } else { shape };
             let shaking = shake.step(at.x as f64, g.speed, now) && is(settings::SHAKE) && !calm;
             let size = if shaking { (chosen * 3.1).min(4.0) } else { chosen };
 
