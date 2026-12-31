@@ -295,7 +295,7 @@ unsafe fn run() {
         let mut stranger = (null_mut(), None);
         let mut ask_at = 60.0;
         let (mut keyboard, mut switches) = (null_mut(), [0; 5]);
-        let (mut snip, mut kept) = (sense::Snip::default(), sense::Kept::default());
+        let (mut snip, mut kept, mut grip) = (sense::Snip::default(), sense::Kept::default(), sense::Grip::default());
         // when the mouse last did something, how far the cursor has swollen, and how visible it is
         let (mut stirred, mut swell, mut fade, mut video) = ((0.0, (0, 0)), 0.0, 1.0f64, false);
 
@@ -372,6 +372,8 @@ unsafe fn run() {
                 stranger.1
             });
             let gone = info.flags == 0 || info.hCursor.is_null();
+            let clicks = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|k| GetAsyncKeyState(k as i32) as u16);
+            let shape = if gone { shape } else { grip.step(shape, clicks[0] & 0x8000 != 0) };
             // hidden because of typing: stay as long as there can be a badge to show
             let shape = kept.step(shape, gone, &sense::Hands::now(), now).filter(|_| !gone || sense::badges() || !parts.is_empty());
             let showing = gone || info.flags == CURSOR_SHOWING;
@@ -439,10 +441,8 @@ unsafe fn run() {
                 last = now;
                 (stirred.0, swell, fade) = (now, 0.0, 1.0);
             }
-            let clicks = [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON].map(|k| GetAsyncKeyState(k as i32) as u16);
             let held = clicks.iter().any(|c| c & 0x8000 != 0);
             let clicked = clicks.iter().any(|c| c & 1 != 0);
-            let shape = if shape == HAND && clicks[0] & 0x8000 != 0 { HOLD } else { shape };
             let shaking = shake.step(at.x as f64, g.speed, now) && is(settings::SHAKE) && !calm;
             let size = if shaking { (chosen * 3.1).min(4.0) } else { chosen };
 

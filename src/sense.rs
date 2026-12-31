@@ -1,7 +1,7 @@
 //! What the badges report, and the click sounds.
 
 use crate::fx::Part;
-use crate::shape::{GRAB, OPEN, ZOOM_IN, ZOOM_OUT};
+use crate::shape::{GRAB, HAND, HOLD, OPEN, ZOOM_IN, ZOOM_OUT};
 use crate::{mic, settings};
 use std::ptr::null_mut;
 use std::sync::OnceLock;
@@ -90,6 +90,22 @@ impl Kept {
             self.shape = None;
         }
         self.shape
+    }
+}
+
+#[derive(Default)]
+pub struct Grip(Option<usize>);
+
+impl Grip {
+    pub fn step(&mut self, shape: Option<usize>, held: bool) -> Option<usize> {
+        let shape = if held && shape == Some(HAND) { Some(HOLD) } else { shape };
+        self.0 = match shape {
+            _ if !held => None,
+            Some(HOLD) => Some(HOLD),
+            Some(OPEN | GRAB) => Some(GRAB),
+            _ => self.0,
+        };
+        shape.or(self.0)
     }
 }
 
@@ -471,6 +487,19 @@ mod tests {
         assert_eq!(k.step(None, true, &h(9950, 9950), 9.4), None); // and it stays hidden
         assert_eq!(k.step(Some(1), false, &h(9990, 9990), 9.5), Some(1));
         assert_eq!(k.step(None, true, &h(9999, 9995), 9.6), None); // hidden while the mouse is in use
+    }
+
+    #[test]
+    fn the_hand_stays_closed_through_a_whole_drag() {
+        let mut g = Grip::default();
+        assert_eq!(g.step(Some(HAND), false), Some(HAND));
+        assert_eq!(g.step(Some(HAND), true), Some(HOLD));
+        assert!((0..1000).all(|_| g.step(None, true) == Some(HOLD)));
+        assert_eq!(g.step(None, false), None);
+        assert_eq!(g.step(None, true), None);
+        assert_eq!((g.step(Some(OPEN), true), g.step(None, true)), (Some(OPEN), Some(GRAB)));
+        assert_eq!((g.step(Some(0), true), g.step(None, true)), (Some(0), Some(GRAB)));
+        assert_eq!((g.step(Some(0), false), g.step(None, true)), (Some(0), None));
     }
 
     #[test]
