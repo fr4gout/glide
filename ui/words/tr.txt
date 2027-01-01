@@ -68,8 +68,6 @@ instant_more Arkadan süzülmek yerine fareyle birebir gider
 dot Gerçek fare konumu
 dot_more İmleç yetişene kadar önden bir nokta gider
 stretch Esneme ve eğilme
-morph Şekil geçişi
-morph_more İmleç şekil değiştirirken damla gibi eriyerek geçer
 clicks Tıklama efekti
 sound Tıklama sesi
 scroll Kaydırma boncuğu

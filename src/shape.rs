@@ -54,7 +54,7 @@ pub const MATERIALS: usize = 7;
 
 /// Every outline has the same number of points, so blending them is just adding.
 const N: usize = 90;
-pub(crate) type Outline = [(f32, f32); N];
+type Outline = [(f32, f32); N];
 
 /// Window size and hot spot in design pixels. The hot spot is (0, 0) in every outline.
 pub const SIZE: f32 = 150.0;
@@ -528,11 +528,6 @@ impl Artist {
     /// Captures an app- or browser-provided cursor handle for Windows mode.
     pub fn capture_foreign_cursor(&mut self, shape: usize, cursor: HCURSOR) {
         self.windows.capture_foreign(shape, cursor);
-    }
-
-    /// Controls whether Windows mode morphs through a drop on shape changes or cross-fades directly.
-    pub fn set_morph(&mut self, on: bool) {
-        self.windows.set_morph(on);
     }
 
     /// Where a point of the design lands, with the cursor's size, lean and stretch.

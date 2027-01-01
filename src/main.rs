@@ -779,9 +779,7 @@ unsafe fn run() {
             seen = state;
 
             let feel = feel(get(settings::FEEL) as usize, material, is(settings::STRETCH), get(settings::STRENGTH) as f64 / 100.0);
-            let morph = is(settings::MORPH);
-            artist.set_morph(morph);
-            let input = Input { x: at.x as f64, y: at.y as f64, clicked, held, shape, scale: scale as f64, calm, exact, size, dark, morph };
+            let input = Input { x: at.x as f64, y: at.y as f64, clicked, held, shape, scale: scale as f64, calm, exact, size, dark };
             let dt = now - last;
             last = now;
             g.step(&input, &feel, dt);
@@ -1286,7 +1284,6 @@ mod tests {
                     exact: false,
                     size,
                     dark: any(2) == 0,
-                    morph: true,
                 };
                 g.step(&input, &feel, dt);
                 let c = scale * g.size.x as f32;

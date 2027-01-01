@@ -173,6 +173,7 @@ The installer appears in `release/`. For the programs alone, Visual Studio's bui
 | `src/glide.rs` | The motion |
 | `src/pace.rs` | When to draw, so that it shows without waiting |
 | `src/shape.rs` | Cursor outlines, the materials and high contrast |
+| `src/win_cursor.rs` | Capturing and drawing Windows' own system and app cursors |
 | `src/fx.rs` | Tail, clicks, scroll bead, badges and focus drop |
 | `src/overlay.rs` | The see-through windows and the screen reader for the glass |
 | `src/mic.rs` | Whether you are muted, in Windows or in a call |

@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::core::w;
 
 /// name, default, lowest, highest
-pub const KEYS: [(&str, u32, u32, u32); 35] = [
+pub const KEYS: [(&str, u32, u32, u32); 34] = [
     ("on", 1, 0, 1),
     ("feel", 1, 0, 2),
     ("material", 0, 0, 5),
@@ -41,7 +41,6 @@ pub const KEYS: [(&str, u32, u32, u32); 35] = [
     ("color", 0xC1DCC1, 0, 0xFFFFFF),
     ("drops", 0, 0, 1),
     ("language", 0, 0, 17),
-    ("morph", 1, 0, 1),
 ];
 pub const ON: usize = 0;
 pub const FEEL: usize = 1;
@@ -90,8 +89,6 @@ pub const COLOR: usize = 31;
 pub const DROPS: usize = 32;
 /// What Glide speaks, by its place in words.rs. Starts out as what Windows speaks.
 pub const LANGUAGE: usize = 33;
-/// Melt through a drop when changing cursor shapes.
-pub const MORPH: usize = 34;
 
 pub type Values = [u32; KEYS.len()];
 

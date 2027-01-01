@@ -1,6 +1,6 @@
 //! The motion: where the drawn cursor is, given where the real one is. No Windows code here.
 
-use crate::shape::{ALIAS, ARROW, DROP, HAND, HOLD, LOADER, MATERIALS, PAN, SHAPES, TEXT, TICK};
+use crate::shape::{ALIAS, ARROW, DROP, HAND, HOLD, LOADER, MATERIALS, PAN, SHAPES, TEXT, TICK, WINDOWS};
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -43,6 +43,8 @@ pub struct Feel {
     stretch: f64,
     /// Size while a button is held.
     press: f64,
+    /// Melt through a drop when changing shapes (off for Windows' own bitmap cursors).
+    morph: bool,
 }
 
 /// Crisp, Smooth, Liquid: speed, damping, eagerness, wobble. These numbers are the feel; tune them here.
@@ -68,7 +70,7 @@ pub fn feel(feel: usize, material: usize, stretch: bool, strength: f64) -> Feel 
     // gentler than one to one, or twice the strength would feel like steering a boat
     let more = strength.powf(0.7);
     let stretch = if stretch { st * more } else { 0.0 };
-    Feel { hz: hz * faster / more, damping: damping * damper, lead, wobble: wobble * damper, stretch, press }
+    Feel { hz: hz * faster / more, damping: damping * damper, lead, wobble: wobble * damper, stretch, press, morph: material != WINDOWS }
 }
 
 /// How much shorter the glide gets on the fastest screens. It is as it always was at 60 pictures a second and below.
@@ -94,8 +96,6 @@ pub struct Input {
     pub size: f64,
     /// Over something dark.
     pub dark: bool,
-    /// Melt through a drop when changing shapes.
-    pub morph: bool,
 }
 
 pub struct Glide {
@@ -221,7 +221,7 @@ impl Glide {
             let grip = matches!((self.shown, i.shape), (HAND, HOLD) | (HOLD, HAND));
             let swing = self.shown.min(i.shape) >= PAN;
             self.shown = i.shape;
-            self.droplet = if i.calm || !i.morph || grip || swing { 0.0 } else { DROPLET_SECS };
+            self.droplet = if i.calm || !feel.morph || grip || swing { 0.0 } else { DROPLET_SECS };
         }
         self.droplet -= dt;
         let shape = if self.droplet > 0.0 { DROP } else { self.shown };
@@ -335,7 +335,7 @@ mod tests {
     use super::*;
 
     fn input(x: f64) -> Input {
-        Input { x, y: 0.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, exact: false, size: 1.0, dark: false, morph: true }
+        Input { x, y: 0.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, exact: false, size: 1.0, dark: false }
     }
 
     /// A 400 px flick over 180 ms, then rest. Returns the furthest point reached.
