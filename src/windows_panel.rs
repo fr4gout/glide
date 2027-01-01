@@ -1,11 +1,6 @@
 //! The small glass panel near the clock and the app window. The cursor runs in its own small program; this one starts when one
 //! of them is opened, stays ready for a few minutes so it opens at once the next time, and then leaves.
-#![windows_subsystem = "windows"]
-
-#[allow(dead_code)] // the cursor uses the rest
-mod settings;
-mod update;
-
+use crate::{settings, update};
 use settings::{KEYS, get, is};
 use std::borrow::Cow;
 use std::ptr::{null, null_mut};
@@ -319,7 +314,7 @@ fn no_webview() {
     unsafe { MessageBoxW(null_mut(), sorry, w!("Glide"), MB_ICONWARNING) };
 }
 
-fn main() {
+pub fn main() {
     let flag = std::env::args().nth(1);
     if flag.as_deref() == Some("--check") {
         if update::check().is_some() {

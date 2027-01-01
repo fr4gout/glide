@@ -1,16 +1,4 @@
-#![windows_subsystem = "windows"]
-
-mod fx;
-mod glide;
-mod mic;
-mod overlay;
-mod pace;
-mod sense;
-#[allow(dead_code)] // the settings window uses the rest
-mod settings;
-mod shape;
-mod text;
-
+use crate::{fx, glide, mic, overlay, pace, sense, settings, shape};
 use fx::{Effects, Scene, Tag, TagInput};
 use glide::{Glide, Input, Shake, breath, feel};
 use overlay::{Eye, Overlay, dib, to_bgra};
@@ -189,7 +177,7 @@ unsafe fn wear(cursor: HCURSOR, id: u32) -> bool {
     }
 }
 
-fn main() {
+pub fn main() {
     let args: Vec<String> = std::env::args().collect();
     if let [_, flag, pid] = &args[..]
         && flag == "--guard"
