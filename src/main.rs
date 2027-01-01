@@ -574,7 +574,7 @@ unsafe fn run() {
                 if std::mem::take(&mut active) || !stand_in {
                     effects.clear();
                 }
-                if hidden {
+                if hidden && !(gone && readable && is(settings::ON) && place == Place::Desktop && !asked) {
                     MagShowSystemCursor(1);
                     hidden = false;
                 }
