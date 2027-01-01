@@ -108,6 +108,13 @@ pub struct Glide {
     pub blend: [Spring; SHAPES],
     /// The real mouse's speed in design pixels a second, fading out after it stops.
     pub speed: f64,
+    /// Recent targets (clock, x, y) in a ring: velocity comes from displacement over however long
+    /// 4 design pixels took, so whole-pixel steps at a slow move (however often the mouse polls)
+    /// cannot jerk the spring, while a fast move still reads back within a frame or two.
+    hist: [(f64, f64, f64); 64],
+    hist_pos: usize,
+    hist_len: usize,
+    clock: f64,
     target: (f64, f64),
     target_v: (f64, f64),
     /// Where press, size and tone are heading.
@@ -131,6 +138,10 @@ impl Glide {
             tone: Spring::default(),
             blend,
             speed: 0.0,
+            hist: [(0.0, x, y); 64],
+            hist_pos: 0,
+            hist_len: 0,
+            clock: 0.0,
             target: (x, y),
             target_v: (0.0, 0.0),
             targets: [1.0, 1.0, 0.0],
@@ -147,13 +158,59 @@ impl Glide {
     }
 
     pub fn step(&mut self, i: &Input, feel: &Feel, dt: f64) {
+        let fresh = (0.0001..0.25).contains(&dt);
         let dt = dt.clamp(0.001, 0.04);
-        let raw = ((i.x - self.target.0) / dt, (i.y - self.target.1) / dt);
-        let k = 1.0 - (-dt * 45.0).exp();
-        self.target_v.0 += (raw.0 - self.target_v.0) * k;
-        self.target_v.1 += (raw.1 - self.target_v.1) * k;
+        if !fresh {
+            (self.hist_len, self.clock) = (0, 0.0);
+        }
+        self.clock += dt;
+        self.hist[self.hist_pos] = (self.clock, i.x, i.y);
+        self.hist_pos = (self.hist_pos + 1) % 64;
+        self.hist_len = (self.hist_len + 1).min(64);
+        // velocity since the target was last 4 design pixels away (or since the oldest sample held)
+        let mut vel = (0.0, 0.0);
+        if self.hist_len > 1 {
+            let at = |back: usize| self.hist[(self.hist_pos + 63 - back) % 64];
+            // a dead stop: the newest samples all sit on one spot for over 80 ms (a creeping cursor
+            // crosses a pixel every few frames, so its still runs are far shorter). Forget everything
+            // before the stop, or its speed keeps feeding the spring long after the mouse stopped.
+            let mut run = 1;
+            while run < self.hist_len && at(run).1 == i.x && at(run).2 == i.y {
+                run += 1;
+            }
+            if self.clock - at(run - 1).0 > 0.08 {
+                self.hist_len = run;
+            }
+            let mut sel = at(self.hist_len - 1);
+            let mut prev = 0.0;
+            for back in 1..self.hist_len {
+                sel = at(back);
+                let disp = (i.x - sel.1).hypot(i.y - sel.2);
+                if disp >= 4.0 * i.scale {
+                    // a gap with no samples in between is a jump (another screen, a teleport), not speed:
+                    // forget everything before it instead of reading it as a lasting velocity
+                    if back > 1 && prev < 4.0 * i.scale && disp > 256.0 * i.scale {
+                        self.hist_len = back;
+                        sel = at(0);
+                        break;
+                    }
+                    // at medium and fast speeds 4 px is only a report or two at a coarse polling
+                    // rate, which makes the speed jump with the reports' phase: average over at
+                    // least 40 ms (a few reports) before reading it
+                    if self.clock - sel.0 >= 0.04 {
+                        break;
+                    }
+                }
+                prev = disp;
+            }
+            let span = self.clock - sel.0;
+            if span > 0.0 && (i.x - sel.1).hypot(i.y - sel.2) < 6000.0 {
+                vel = (((i.x - sel.1) / span).clamp(-30000.0, 30000.0), ((i.y - sel.2) / span).clamp(-30000.0, 30000.0));
+            }
+        }
+        self.target_v = vel;
         self.target = (i.x, i.y);
-        self.speed = (raw.0.hypot(raw.1) / i.scale).max(self.speed * (-dt * 14.0).exp());
+        self.speed = vel.0.hypot(vel.1) / i.scale;
         self.targets = [if i.held { feel.press } else { 1.0 }, i.size, i.dark as u8 as f64];
 
         self.snap = if i.clicked { SNAP_SECS } else { self.snap - dt };
@@ -429,6 +486,74 @@ mod tests {
             assert!(g.blend[DROP].x.abs() < 0.001);
         }
         assert!(g.at_rest() && g.blend[HOLD].x > 0.99);
+    }
+
+    #[test]
+    fn a_slow_move_gives_a_steady_velocity_at_any_rate() {
+        // the mouse reports whole pixels: at 30 px/s the target sits still for frames, then jumps one pixel.
+        // The old per-frame delta read that as 0, then a spike, every step.
+        for hz in [60.0, 144.0, 360.0] {
+            let (mut g, f) = (Glide::new(0.0, 0.0), feel(1, 0, true, 1.0));
+            let (mut lo, mut hi) = (f64::MAX, 0.0f64);
+            for n in 0..hz as usize {
+                let t = n as f64 / hz;
+                g.step(&input((t * 30.0).round()), &f, 1.0 / hz);
+                if t > 0.3 {
+                    (lo, hi) = (lo.min(g.speed), hi.max(g.speed));
+                }
+            }
+            assert!(lo > 15.0 && hi < 45.0, "{hz} Hz: speed between {lo} and {hi}, want about 30");
+        }
+    }
+
+    /// Whole-pixel reports at 125 Hz arriving into 100 Hz frames: how even is the read speed?
+    #[test]
+    fn medium_and_fast_moves_read_evenly_from_coarse_reports() {
+        for (speed, most) in [(300.0, 36.0), (1500.0, 105.0)] {
+            let (mut g, feel) = (Glide::new(0.0, 0.0), feel(1, 0, true, 1.0));
+            let (mut lo, mut hi) = (f64::MAX, 0.0f64);
+            let (mut dlo, mut dhi) = (f64::MAX, 0.0f64);
+            let (mut sum, mut sumsq, mut count) = (0.0, 0.0, 0.0);
+            for n in 0..250 {
+                let t = n as f64 / 100.0;
+                let reported = (t * 125.0) as usize;
+                g.step(&input((reported as f64 / 125.0 * speed).round()), &feel, 0.01);
+                if t > 0.5 {
+                    (lo, hi) = (lo.min(g.speed), hi.max(g.speed));
+                    let drawn = g.x.v.hypot(g.y.v);
+                    (dlo, dhi) = (dlo.min(drawn), dhi.max(drawn));
+                    (sum, sumsq, count) = (sum + drawn, sumsq + drawn * drawn, count + 1.0);
+                }
+            }
+            let mean = sum / count;
+            let std = (sumsq / count - mean * mean).max(0.0).sqrt();
+            println!("{speed} px/s: target spread {:.0}, drawn spread {:.0}, drawn std {:.1}", hi - lo, dhi - dlo, std);
+            assert!(std < most / 3.0, "{speed} px/s drawn std {std:.1}, want under {:.1}", most / 3.0);
+        }
+    }
+
+    #[test]
+    fn a_fast_move_that_stops_dead_settles_quickly() {
+        // 3000 px/s for half a second, then dead still: the spring must not keep being fed
+        // the speed from before the stop (that took Crisp 221 ms and Smooth 422 ms to settle)
+        for (f, most) in [(0, 120.0), (1, 250.0)] {
+            for hz in [60.0, 79.0, 144.0] {
+                let (mut g, feel) = (Glide::new(0.0, 0.0), feel(f, 0, true, 1.0));
+                let mut t = 0.0;
+                let mut settled = None;
+                while t < 2.0 {
+                    let x = if t < 0.5 { 3000.0 * t } else { 1500.0 };
+                    g.step(&input(x), &feel, 1.0 / hz);
+                    t += 1.0 / hz;
+                    if t >= 0.5 && (g.x.x - 1500.0).abs() < 1.0 {
+                        settled = Some((t - 0.5) * 1000.0);
+                        break;
+                    }
+                }
+                let ms = settled.unwrap_or(f64::MAX);
+                assert!(ms < most, "feel {f} at {hz} Hz took {ms:.0} ms to settle, want under {most}");
+            }
+        }
     }
 
     #[test]
