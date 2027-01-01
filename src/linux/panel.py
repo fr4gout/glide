@@ -2,15 +2,19 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 try:
     import gi
     gi.require_version("Gtk", "3.0")
-    from gi.repository import GLib, Gtk
+    gi.require_version("Gdk", "3.0")
+    from gi.repository import Gdk, GLib, Gtk
 except (ImportError, ValueError):
     sys.exit("GlidePanel needs PyGObject and GTK 3 (python3-gi and gir1.2-gtk-3.0 on Mint).")
 
-glide = sys.argv[1]
+executable, installed = map(Path, sys.argv[1:3])
+glide = executable.with_name("Glide")
+Gdk.set_program_class("GlidePanel")
 GLib.set_prgname("GlidePanel")
 GLib.set_application_name("Glide")
 
@@ -41,6 +45,14 @@ class Panel(Gtk.Window):
         self.start = Gtk.Button()
         self.start.connect("clicked", self.toggle)
         header.pack_start(self.start)
+        icon = installed.with_name("icon.png")
+        if executable == installed and icon.is_file():
+            self.set_icon_from_file(str(icon))
+        if executable != installed:
+            label = "Update" if installed.is_file() else "Install"
+            install = Gtk.Button(label=label, tooltip_text="Install Glide in your applications menu")
+            install.connect("clicked", self.install)
+            header.pack_end(install)
         self.set_titlebar(header)
 
         box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=18, margin=18)
@@ -82,6 +94,18 @@ class Panel(Gtk.Window):
         box.add(self.status)
         self.refresh()
         self.connect("focus-in-event", lambda *_: self.refresh())
+
+    def install(self, button):
+        try:
+            result = subprocess.run([executable, "--install"], text=True, capture_output=True)
+            if result.returncode:
+                raise RuntimeError(result.stderr.strip())
+        except (OSError, RuntimeError) as error:
+            self.status.set_text(str(error))
+            return
+        button.set_label("Installed")
+        button.set_sensitive(False)
+        self.status.set_text("Glide is now in your applications menu.")
 
     def page(self, stack, title):
         page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=12)

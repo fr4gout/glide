@@ -16,7 +16,7 @@ Glide draws a spring-driven cursor over your desktop. Clicks still go to the app
 
 Run `echo "$XDG_SESSION_TYPE"` to check your session. Glide needs a native X11 desktop with an ARGB32 visual, Render, Shape 1.1, XFixes 4 and XInput2. Run `./Glide --check` before starting. It leaves the pointer alone.
 
-## Run
+## Install or run the portable build
 
 For the portable archive, extract it and open a terminal in the extracted folder. Keep both programs together. For a source checkout, build with a current stable Rust toolchain and enter the output directory first.
 
@@ -25,7 +25,15 @@ cargo build --release --locked --bins
 cd target/release
 ```
 
-Run `./GlidePanel` and press **Start**. Closing the settings window leaves Glide running. Reopen it and press **Stop** to quit. The optional GTK 3 panel uses Python 3 and PyGObject. On Mint, Debian or Ubuntu, install `python3-gi` and `gir1.2-gtk-3.0` if missing.
+The settings panel needs Python 3, PyGObject and GTK 3. On Mint, Debian or Ubuntu, install `python3-gi` and `gir1.2-gtk-3.0` if missing.
+
+1. Open `GlidePanel` and click **Install** to add **Glide** to the applications menu for your account. You can also run `./GlidePanel --install` from a terminal.
+2. Search the menu for **Glide** and press **Start** in the panel. Closing the panel leaves the cursor running. Reopen it and press **Stop** to quit.
+3. Once installed, you can delete the extracted folder. To stay portable, skip **Install** and press **Start** directly.
+
+**Update** by stopping the cursor and clicking **Update** in a newly extracted copy of GlidePanel. The installer copies both programs and the icon to `~/.local/lib/glide-cursor` and puts a single launcher in `$XDG_DATA_HOME/applications` (normally `~/.local/share/applications`).
+
+**Uninstall** by pressing **Stop** and running `~/.local/lib/glide-cursor/GlidePanel --uninstall`. This keeps your settings.
 
 To run without GTK, start `./Glide` in a terminal. Stop with Ctrl+C or run `./Glide --quit` from a second terminal. No root access or changes to the installed cursor theme are needed. Glide does not add itself to startup.
 
@@ -68,4 +76,4 @@ You can bind the commands to shortcuts in your desktop settings using the full p
 
 ## Development
 
-Run `cargo test --locked --all-targets`. For an isolated X11 smoke test, install `xvfb xauth xcompmgr xdotool x11-utils x11-xserver-utils` on Mint, then run `sh tests/x11.sh`. The test uses a private X display and a temporary configuration. Run `sh installer/package-linux.sh` for a local tarball in `release/`.
+Run `cargo test --locked --all-targets`. Test menu installation in a temporary home directory with `sh tests/menu.sh` (requires desktop-file-utils and PyGObject). For an isolated X11 smoke test, install `xvfb xauth xcompmgr xdotool x11-utils x11-xserver-utils` on Mint, then run `sh tests/x11.sh`. The test uses a private X display and a temporary configuration. Run `sh installer/package-linux.sh` for a local tarball in `release/`.

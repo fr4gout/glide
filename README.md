@@ -18,7 +18,7 @@ Your normal cursor jumps. Glide flows, with a soft, springy motion,<br>and your 
 
 </div>
 
-> **Linux users** — See the [Linux setup and desktop support guide](docs/linux.md) for the experimental X11 port and GTK settings panel. Tested on Cinnamon with compositing enabled. Wayland is unsupported. The installer and feature descriptions below cover Windows.
+> **Linux users** — See the [Linux setup and desktop support guide](docs/linux.md) for the experimental X11 port. Open `GlidePanel` and click **Install** to add Glide to your applications menu. Tested on Cinnamon with compositing enabled. Wayland is unsupported. The installer and feature descriptions below cover Windows.
 
 ## Features
 
