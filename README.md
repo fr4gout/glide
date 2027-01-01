@@ -157,7 +157,7 @@ You need Rust (`x86_64-pc-windows-gnu`), MinGW and NSIS. Then, in Git Bash:
 sh installer/build.sh
 ```
 
-The installer appears in `release/`.
+The installer appears in `release/`. For the programs alone, Visual Studio's build tools with the Windows SDK work too: `cargo build --release --bins`.
 
 <details>
 <summary><b>What is in each file</b></summary>
