@@ -12,6 +12,7 @@ mod shape;
 mod text;
 #[allow(dead_code)] // the panel uses the rest
 mod words;
+mod win_cursor;
 
 use fx::{Effects, Scene, Tag, TagInput};
 use glide::{Glide, Input, Shake, breath, feel};
@@ -67,6 +68,8 @@ static MENU_ASKED: AtomicBool = AtomicBool::new(false);
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 /// Windows may have put its own cursors back, as it does with a new theme or screen.
 static UNDRESSED: AtomicBool = AtomicBool::new(false);
+/// Windows changed its theme or cursor scheme, so captured system cursors should be refreshed.
+static CURSORS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Windows adds a shadow to every cursor.
 static SHADED: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -385,6 +388,13 @@ unsafe fn run() {
         hear_hands(hwnd);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let mut artist = Artist::new();
+        artist.capture_windows_cursors();
+        let wake = hwnd as usize;
+        win_cursor::watch_registry(move || {
+            CURSORS_CHANGED.store(true, Relaxed);
+            UNDRESSED.store(true, Relaxed);
+            PostMessageW(wake as HWND, WM_NULL, 0, 0);
+        });
         ICON.store(tray_icon() as isize, Relaxed);
         tray(hwnd, NIM_ADD, false);
         mic::watch();
@@ -528,6 +538,9 @@ unsafe fn run() {
             let shape = known.iter().find(|k| k.0 == info.hCursor).map(|k| k.1).or_else(|| {
                 if stranger.0 != info.hCursor {
                     stranger = (info.hCursor, sense::stranger(info.hCursor));
+                    if let Some(s) = stranger.1 {
+                        artist.capture_foreign_cursor(s, info.hCursor);
+                    }
                 }
                 stranger.1
             });
@@ -547,6 +560,15 @@ unsafe fn run() {
             let exact = is(settings::INSTANT) || calm || get(settings::STRENGTH) == 0;
             let as_it_is = plain && scale == GetDpiForSystem() as f32 / 96.0;
             let ours = exact && as_it_is && !stand_in;
+            if CURSORS_CHANGED.swap(false, Relaxed) {
+                if worn.is_some() {
+                    undress();
+                    worn = None;
+                }
+                artist.capture_windows_cursors();
+                stranger = (null_mut(), None);
+                seen = None;
+            }
             if UNDRESSED.swap(false, Relaxed) && worn.is_some() {
                 worn = None;
             }
@@ -757,7 +779,9 @@ unsafe fn run() {
             seen = state;
 
             let feel = feel(get(settings::FEEL) as usize, material, is(settings::STRETCH), get(settings::STRENGTH) as f64 / 100.0);
-            let input = Input { x: at.x as f64, y: at.y as f64, clicked, held, shape, scale: scale as f64, calm, exact, size, dark };
+            let morph = is(settings::MORPH);
+            artist.set_morph(morph);
+            let input = Input { x: at.x as f64, y: at.y as f64, clicked, held, shape, scale: scale as f64, calm, exact, size, dark, morph };
             let dt = now - last;
             last = now;
             g.step(&input, &feel, dt);
@@ -1006,7 +1030,7 @@ fn sketch(artist: &mut Artist, shape: usize, material: usize, mut c: f32, dark: 
     // Windows squeezes anything larger than this, and the tip would no longer be where the mouse is
     let most = unsafe { GetSystemMetrics(SM_CXCURSOR) }.max(32) as u32;
     loop {
-        let hot = (18.0 * c).ceil() as u32;
+        let hot = (22.0 * c).ceil() as u32;
         let px = hot + (40.0 * c).ceil() as u32;
         let mut pic = Pixmap::new(px, px).unwrap();
         let corner = under.map_or((0.0, 0.0), |(_, at)| ((at.x - hot as i32) as f32, (at.y - hot as i32) as f32));
@@ -1081,7 +1105,7 @@ unsafe fn menu(hwnd: HWND) {
         let focus = if FOCUS_END.load(Relaxed) == 0 { "menu_focus_start" } else { "menu_focus_stop" };
         AppendMenuW(m, 0, FOCUS_ITEM, label(focus, 4, "Ctrl+Alt+F").as_ptr());
         line(m);
-        for (i, name) in ["glass", "metal", "ink", "clay", "custom"].into_iter().enumerate() {
+        for (i, name) in ["glass", "metal", "ink", "clay", "custom", "windows"].into_iter().enumerate() {
             AppendMenuW(m, tick(!is(settings::CONTRAST) && get(settings::MATERIAL) as usize == i), MATERIAL + i, wide(name).as_ptr());
         }
         AppendMenuW(m, tick(is(settings::CONTRAST)), CONTRAST_ITEM, wide("contrast").as_ptr());
@@ -1156,8 +1180,15 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             TRAY if matches!(lp as u32, WM_LBUTTONUP | NOTE_CLICKED) => open_settings(),
             TRAY if lp as u32 == WM_RBUTTONUP => MENU_ASKED.store(true, Relaxed),
-            WM_DISPLAYCHANGE | WM_THEMECHANGED => UNDRESSED.store(true, Relaxed),
-            WM_SETTINGCHANGE if wp as u32 == SPI_SETCURSORS => UNDRESSED.store(true, Relaxed),
+            WM_DISPLAYCHANGE => UNDRESSED.store(true, Relaxed),
+            WM_THEMECHANGED => {
+                UNDRESSED.store(true, Relaxed);
+                CURSORS_CHANGED.store(true, Relaxed);
+            }
+            WM_SETTINGCHANGE if matches!(wp as u32, SPI_SETCURSORS | 0x2029) => {
+                UNDRESSED.store(true, Relaxed);
+                CURSORS_CHANGED.store(true, Relaxed);
+            }
             WM_CLOSE | WM_ENDSESSION => PostQuitMessage(0),
             _ if msg == TASKBAR_CREATED.load(Relaxed) && msg != 0 => tray(hwnd, NIM_ADD, false),
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
@@ -1230,7 +1261,7 @@ mod tests {
         let parts = [(Some(true), "Muted".to_string()), (None, "Caps".to_string())];
         // 60 rounds passed too, but take half a minute
         for round in 0..10 {
-            let (material, scale) = (round % 6, [1.0, 1.25, 1.5, 2.0f32][any(4) as usize]);
+            let (material, scale) = (round % MATERIALS, [1.0, 1.25, 1.5, 2.0f32][any(4) as usize]);
             let feel = feel(any(3) as usize, material, true, any(9) as f64 / 4.0);
             let chosen = [0.5, 1.0, 2.0, 3.0f64][any(4) as usize];
             let (mut g, mut tag, mut effects, mut shake) = (Glide::new(0.0, 0.0), Tag::new(0.0, 0.0), Effects::default(), Shake::default());
@@ -1255,6 +1286,7 @@ mod tests {
                     exact: false,
                     size,
                     dark: any(2) == 0,
+                    morph: true,
                 };
                 g.step(&input, &feel, dt);
                 let c = scale * g.size.x as f32;
@@ -1307,10 +1339,10 @@ mod tests {
     fn the_scroll_bead_fits_beside_a_cursor() {
         let mut artist = Artist::new();
         let at = POINT { x: -500, y: 300 };
-        let mut sheet = Pixmap::new(200 * 6, 200).unwrap();
+        let mut sheet = Pixmap::new(200 * MATERIALS as u32, 200).unwrap();
         sheet.fill(tiny_skia::Color::from_rgba8(90, 120, 150, 255));
-        for material in 0..6 {
-            let u = [1.0, 1.25, 1.5, 2.0, 1.5, 1.0][material];
+        for material in 0..MATERIALS {
+            let u = [1.0, 1.25, 1.5, 2.0, 1.5, 1.25, 1.0][material];
             let (pic, hot, c) = sketch(&mut artist, ARROW, material, u, false, None);
             let mut effects = Effects::default();
             effects.scroll(-120);

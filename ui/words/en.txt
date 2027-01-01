@@ -7,6 +7,7 @@ metal Metal
 ink Ink
 clay Clay
 custom Custom
+windows Windows
 crisp Crisp
 smooth Smooth
 liquid Liquid
@@ -67,6 +68,8 @@ instant_more Moves exactly with your mouse instead of gliding behind it
 dot Real mouse position
 dot_more A dot leads while the cursor catches up
 stretch Stretch and lean
+morph Shape morph
+morph_more Melt through a drop when the cursor changes shape
 clicks Click effect
 sound Click sound
 scroll Scroll bead

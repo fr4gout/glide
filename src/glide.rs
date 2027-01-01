@@ -1,6 +1,6 @@
 //! The motion: where the drawn cursor is, given where the real one is. No Windows code here.
 
-use crate::shape::{ALIAS, ARROW, DROP, HAND, HOLD, LOADER, PAN, SHAPES, TEXT, TICK};
+use crate::shape::{ALIAS, ARROW, DROP, HAND, HOLD, LOADER, MATERIALS, PAN, SHAPES, TEXT, TICK};
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -48,13 +48,14 @@ pub struct Feel {
 /// Crisp, Smooth, Liquid: speed, damping, eagerness, wobble. These numbers are the feel; tune them here.
 const FEELS: [(f64, f64, f64, f64); 3] = [(9.0, 1.0, 0.4, 0.8), (4.6, 0.78, 0.55, 0.42), (2.9, 0.52, 0.4, 0.13)];
 
-/// Glass, Metal, Ink, Clay, Custom, high contrast: speed, damping, stretch, and how far a click squashes it.
-const WEIGHT: [(f64, f64, f64, f64); 6] = [
+/// Glass, Metal, Ink, Clay, Custom, Windows, high contrast: speed, damping, stretch, and how far a click squashes it.
+const WEIGHT: [(f64, f64, f64, f64); MATERIALS] = [
     (1.0, 1.0, 1.0, 0.84),
     (0.85, 1.2, 0.4, 0.93),
     (1.1, 0.92, 1.5, 0.78),
     (0.88, 1.15, 0.8, 0.62),
     (0.88, 1.15, 0.8, 0.62),
+    (1.0, 1.0, 1.0, 0.86),
     (1.0, 1.0, 0.8, 0.86),
 ];
 
@@ -93,6 +94,8 @@ pub struct Input {
     pub size: f64,
     /// Over something dark.
     pub dark: bool,
+    /// Melt through a drop when changing shapes.
+    pub morph: bool,
 }
 
 pub struct Glide {
@@ -218,7 +221,7 @@ impl Glide {
             let grip = matches!((self.shown, i.shape), (HAND, HOLD) | (HOLD, HAND));
             let swing = self.shown.min(i.shape) >= PAN;
             self.shown = i.shape;
-            self.droplet = if i.calm || grip || swing { 0.0 } else { DROPLET_SECS };
+            self.droplet = if i.calm || !i.morph || grip || swing { 0.0 } else { DROPLET_SECS };
         }
         self.droplet -= dt;
         let shape = if self.droplet > 0.0 { DROP } else { self.shown };
@@ -332,7 +335,7 @@ mod tests {
     use super::*;
 
     fn input(x: f64) -> Input {
-        Input { x, y: 0.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, exact: false, size: 1.0, dark: false }
+        Input { x, y: 0.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, exact: false, size: 1.0, dark: false, morph: true }
     }
 
     /// A 400 px flick over 180 ms, then rest. Returns the furthest point reached.
@@ -350,7 +353,7 @@ mod tests {
     #[test]
     fn every_feel_and_material_lands_on_the_real_cursor_and_sleeps() {
         for f in 0..3 {
-            for m in 0..6 {
+            for m in 0..MATERIALS {
                 for hz in [30.0, 60.0, 144.0, 360.0] {
                     let (g, _) = flick(&feel(f, m, true, 1.0), 1.0 / hz);
                     assert!((g.x.x - 400.0).abs() < 0.05, "feel {f} material {m} at {hz} Hz: {}", g.x.x);
@@ -369,7 +372,7 @@ mod tests {
 
     #[test]
     fn fast_screens_get_a_shorter_glide_without_more_bounce() {
-        for (f, m, s) in (0..36).map(|n| (n % 3, n / 3 % 6, [1.0, 2.0][n / 18])) {
+        for (f, m, s) in (0..3 * MATERIALS * 2).map(|n| (n % 3, n / 3 % MATERIALS, [1.0, 2.0][n / (3 * MATERIALS)])) {
             let feel = feel(f, m, true, s);
             let (slow, bounce) = (trail(&feel, 60.0), flick(&feel, 1.0 / 60.0).1);
             for hz in [100.0, 144.0, 165.0, 240.0, 360.0, 500.0] {

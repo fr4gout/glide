@@ -12,6 +12,8 @@ mod icon;
 mod shape;
 #[path = "../src/text.rs"]
 mod text;
+#[path = "../src/win_cursor.rs"]
+mod win_cursor;
 
 use fx::{Effects, Scene, Tag, TagInput};
 use glide::{Glide, Input, Spring, feel};
@@ -225,7 +227,7 @@ fn film() {
             let at = (at.0 - 60.0 * pull, at.1 + 30.0 * pull);
             let feel = feel(1, material, true, 1.0);
             g.step(
-                &Input { x: at.0, y: at.1, clicked, held, shape: look, scale: scale as f64, calm: false, exact: false, size, dark },
+                &Input { x: at.0, y: at.1, clicked, held, shape: look, scale: scale as f64, calm: false, exact: false, size, dark, morph: true },
                 &feel,
                 dt,
             );
@@ -361,6 +363,7 @@ fn main() {
         exact: false,
         size: 1.0,
         dark: true,
+        morph: true,
     };
     let smooth = feel(1, GLASS, true, 1.0);
     (0..5).for_each(|_| g.step(&far, &smooth, 0.016));
