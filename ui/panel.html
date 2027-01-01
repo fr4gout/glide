@@ -52,6 +52,19 @@ input[type=checkbox]:checked::after{transform:translateX(calc(18px*var(--way)));
 .row small{display:block;font-weight:500;font-size:12.5px;color:var(--soft)}
 .row .seg{flex:none;border-radius:14px;padding:3px}.row .seg>i{inset-block:3px;inset-inline-start:3px;width:calc((100% - 6px)/var(--n));border-radius:11px}
 .row .seg button{height:30px;padding:0 13px;font-size:13px}
+/* the list of languages opens in our look where the web view can, and in the one of Windows where it cannot */
+select{font:inherit;color:inherit;height:36px;padding:0 13px;border:0;border-radius:14px;cursor:pointer}
+option{color:var(--ink);background:var(--desk)}
+@supports(appearance:base-select){
+ select,::picker(select){appearance:base-select}
+ select{display:flex;align-items:center;gap:10px}
+ select::picker-icon{content:"";width:7px;height:7px;margin:-4px 2px 0;border:solid;border-width:0 1.8px 1.8px 0;transform:rotate(45deg)}
+ ::picker(select){columns:2;column-gap:4px;width:304px;margin:8px 0;padding:6px;border:0;border-radius:18px;color:var(--ink);background:var(--bg);box-shadow:0 18px 44px var(--far),inset 0 0 0 1px var(--line),inset 0 1px 0 var(--rim)}
+ option{min-height:36px;padding:0 10px;break-inside:avoid;border-radius:12px;background:none}
+ option::checkmark{display:none}
+ option:hover,option:focus-visible{background:var(--s);outline:none}option:checked{background:var(--chip)}
+ @media(max-width:759px),(max-height:540px){::picker(select){columns:3;width:440px}}
+}
 .pill{height:36px;padding:0 16px;border-radius:18px;background:var(--on);color:var(--knob);font-weight:600}
 .pill.quiet{background:var(--s);color:var(--ink);box-shadow:inset 0 0 0 1px var(--line)}
 .pill:active{transform:scale(.94)}
@@ -176,7 +189,7 @@ input[type=checkbox]:checked::after{transform:translateX(calc(18px*var(--way)));
    <div class="s rows"><div class="row"><span data-t="focus_time"><small id="focusSay"></small></span><button class="pill" data-focus></button></div><div class="row"><span data-t="focus_length"></span><span class="step"><button data-step="-5" data-label="focus_shorter">−</button><output id="minutes"></output><button data-step="5" data-label="focus_longer">+</button></span></div></div>
   </div>
   <div class="page">
-   <div class="s rows"><div class="row"><span data-t="language"></span><div class="s seg" data-pick="language" role="group" data-label="language"></div></div><div class="row"><span data-t="look"></span><div class="s seg" data-pick="look" role="group" data-label="look"></div></div><div class="row"><span data-t="share"><small id="shareSay"></small></span><div class="s seg" data-pick="share" role="group" data-label="share"></div></div></div>
+   <div class="s rows"><div class="row"><span data-t="language"></span><select class="s" id="language" data-label="language"></select></div><div class="row"><span data-t="look"></span><div class="s seg" data-pick="look" role="group" data-label="look"></div></div><div class="row"><span data-t="share"><small id="shareSay"></small></span><div class="s seg" data-pick="share" role="group" data-label="share"></div></div></div>
    <div class="s rows"><label class="row"><span data-t="keys"><small data-t="keys_more"></small></span><input type="checkbox" data-key="keys"></label><label class="row"><span data-t="key_glide"><small>Ctrl + Alt + G</small></span><input type="checkbox" data-key="key_glide"></label><label class="row"><span data-t="key_size"><small data-t="key_size_more"></small></span><input type="checkbox" data-key="key_size"></label><label class="row"><span data-t="focus_time"><small>Ctrl + Alt + F</small></span><input type="checkbox" data-key="key_focus"></label><label class="row"><span data-t="key_mic"><small>Ctrl + Alt + M</small></span><input type="checkbox" data-key="key_mic"></label></div>
    <div class="s rows"><label class="row" data-t="startup"><input type="checkbox" data-key="startup"></label><label class="row"><span data-t="updates"><small id="version"></small></span><input type="checkbox" data-key="updates"></label><div class="row"><span data-t="quit_glide"><small data-t="quit_more"></small></span><button class="pill quiet" data-send="quit" data-t="quit"></button></div></div>
   </div>
@@ -211,7 +224,7 @@ const speak=()=>{Object.assign(document.documentElement,{lang:CODE,dir:WAY});
 const learn=()=>{const s=document.createElement('script');s.src='/words.js?'+performance.now();s.onload=()=>{s.remove();if(st.language!==LANGUAGE)return learn();speak();sync()};document.head.append(s)};
 const send=m=>window.ipc?.postMessage(m);
 const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,keys:1,key_glide:1,key_size:1,key_focus:1,key_mic:1,instant:0,color:0xc1dcc1,drops:0,language:LANGUAGE,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
-const NAMES={material:['glass','metal','ink','clay','custom'],feel:['crisp','smooth','liquid'],mic:['mic_off','mic_muted','mic_always'],look:['look_windows','look_light','look_dark'],language:['english','arabic'],share:['share_screen','share_window'],tab:['page_cursor','page_motion','page_badges','page_app']};
+const NAMES={material:['glass','metal','ink','clay','custom'],feel:['crisp','smooth','liquid'],mic:['mic_off','mic_muted','mic_always'],look:['look_windows','look_light','look_dark'],share:['share_screen','share_window'],tab:['page_cursor','page_motion','page_badges','page_app']};
 /* custom clay is drawn here, in the shades that shape.rs mixes, so it follows the colour at once */
 const code=c=>'#'+c.toString(16).padStart(6,'0');
 const clay=c=>{const v=[c>>16,c>>8&255,c&255],m=(to,t)=>`rgb(${v.map(x=>Math.round(x+(to-x)*t))})`,deep=v[0]*299+v[1]*587+v[2]*114<71400,d='M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z';
@@ -245,6 +258,7 @@ if(BIG){const h=$('hex'),read=short=>{let t=h.value.trim().replace(/^#/,'');if(s
  all('[data-dot]').forEach(b=>b.onclick=()=>put('color',+b.dataset.dot));
  $('drop').hidden=!window.EyeDropper;$('drop').onclick=()=>new EyeDropper().open().then(r=>put('color',parseInt(r.sRGBHex.slice(1),16)),()=>{});
  const close=()=>$('pick').hidePopover();all('.page').forEach(p=>p.onscroll=close);addEventListener('resize',close)}
+if($('language')){const L=$('language');L.append(...LANGUAGES.map((n,i)=>new Option(n,i)));L.onchange=()=>put('language',+L.value)}
 if($('badges'))$('badges').onclick=()=>{const v=+!BADGES.some(k=>st[k]);BADGES.forEach(k=>put(k,v))};
 
 /* updates: the app sends the number of a newer version, or "failed" */
@@ -261,6 +275,7 @@ const clock=()=>{const l=Math.max(0,Math.ceil((end-performance.now())/1000)),lef
 const sync=()=>{document.documentElement.dataset.theme=st.dark?'dark':'light';
  all('[data-pick]').forEach(b=>{const none=b.dataset.pick==='material'&&!!st.contrast,i=st[b.dataset.pick];b.classList.toggle('none',none);b.style.setProperty('--i',i);all('button',b).forEach((x,j)=>x.setAttribute('aria-pressed',!none&&i===j))});
  all('[data-slide]').forEach(b=>{const r=b.querySelector('input'),v=st[b.dataset.slide];if(+r.value!==v)r.value=v;b.style.setProperty('--v',(v-r.min)/(r.max-r.min));b.querySelector('output').textContent=v+'%'});
+ if($('language'))$('language').value=st.language;
  all('[data-key]').forEach(e=>{const k=e.dataset.key;e.checked=k==='on'?!!(st.on&&st.running):!!st[k]});
  (P||$('win')).classList.toggle('off',!(st.on&&st.running));
  if(painted!==st.color){painted=st.color;all('.custom').forEach(i=>i.src=clay(painted))}

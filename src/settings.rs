@@ -40,7 +40,7 @@ pub const KEYS: [(&str, u32, u32, u32); 34] = [
     ("instant", 0, 0, 1),
     ("color", 0xC1DCC1, 0, 0xFFFFFF),
     ("drops", 0, 0, 1),
-    ("language", 0, 0, 1),
+    ("language", 0, 0, 17),
 ];
 pub const ON: usize = 0;
 pub const FEEL: usize = 1;

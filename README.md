@@ -54,7 +54,7 @@ Not only the arrow. The hand, text, loading, zoom, grab, move, resize and scroll
 | **Drops** | Small drops fall off the cursor while it moves. Off at first, turn it on under Motion |
 | **Zoom&nbsp;and&nbsp;grab** | A magnifier over pictures you can zoom, and a hand over maps you can drag, in Chrome and Edge |
 | **Shake to find** | Lost the cursor? Shake the mouse |
-| **Languages** | English and Arabic, from right to left. Starts in the language of your Windows, and you can change it under App |
+| **Languages** | 18 of them: English, العربية, Español, Português, Français, Deutsch, Italiano, Türkçe, Русский, Українська, Polski, Bahasa Indonesia, Tiếng Việt, हिन्दी, বাংলা, 简体中文, 日本語, 한국어. Starts in the language of your Windows, and you can change it under App |
 | **Calm** | It breathes when it rests, and fades away while a video plays |
 
 ### Light and dark
