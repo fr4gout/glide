@@ -4,6 +4,7 @@ use super::Result;
 use crate::shape::*;
 use tiny_skia::Pixmap;
 use x11rb::connection::Connection;
+use x11rb::protocol::randr;
 use x11rb::protocol::render::{self, PictType};
 use x11rb::protocol::shape::{self, SK, SO};
 use x11rb::protocol::xfixes::{self, CursorNotifyMask, SelectionEventMask};
@@ -84,6 +85,32 @@ impl Display {
         Ok(Self { conn, root, atoms, visual, colormap, selection })
     }
 
+    /// Heuristic only. The user can override this on older accelerated servers.
+    pub fn prefer_light(&self) -> Result<bool> {
+        Ok(!self.conn.query_extension(b"DRI3")?.reply()?.present && !self.conn.query_extension(b"NV-GLX")?.reply()?.present)
+    }
+
+    pub fn refresh_rate(&self) -> Option<f64> {
+        let c = &self.conn;
+        let screen = randr::get_screen_resources_current(c, self.root).ok()?.reply().ok()?;
+        screen
+            .crtcs
+            .iter()
+            .filter_map(|&id| {
+                let crtc = randr::get_crtc_info(c, id, screen.config_timestamp).ok()?.reply().ok()?;
+                let mode = screen.modes.iter().find(|m| m.id == crtc.mode)?;
+                let mut hz = f64::from(mode.dot_clock) / (f64::from(mode.htotal) * f64::from(mode.vtotal));
+                if mode.mode_flags.contains(randr::ModeFlag::INTERLACE) {
+                    hz *= 2.0;
+                }
+                if mode.mode_flags.contains(randr::ModeFlag::DOUBLE_SCAN) {
+                    hz /= 2.0;
+                }
+                (24.0..=1000.0).contains(&hz).then_some(hz)
+            })
+            .reduce(f64::max)
+    }
+
     pub fn listen(&self, cursor: &Layer) -> Result<()> {
         let c = &self.conn;
         if c.get_selection_owner(self.selection)?.reply()?.owner != NONE {
@@ -91,6 +118,9 @@ impl Display {
         }
         c.set_selection_owner(cursor.window, self.selection, CURRENT_TIME)?.check()?;
         xfixes::select_cursor_input(c, self.root, CursorNotifyMask::DISPLAY_CURSOR)?.check()?;
+        if let Ok(cookie) = randr::select_input(c, self.root, randr::NotifyMask::SCREEN_CHANGE | randr::NotifyMask::CRTC_CHANGE) {
+            let _ = cookie.check();
+        }
         let mouse = xinput::EventMask { deviceid: Device::ALL_MASTER.into(), mask: vec![XIEventMask::RAW_BUTTON_PRESS] };
         xinput::xi_select_events(c, self.root, &[mouse])?.check()?;
         Ok(())
@@ -205,6 +235,8 @@ pub struct Layer {
     window: Window,
     gc: Gcontext,
     mapped: bool,
+    position: Option<(i32, i32)>,
+    size: (u32, u32),
 }
 
 impl Layer {
@@ -218,7 +250,7 @@ impl Layer {
         c.change_property8(PropMode::REPLACE, window, AtomEnum::WM_NAME, AtomEnum::STRING, b"Glide")?;
         c.change_property32(PropMode::REPLACE, window, d.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM, &[d.atoms._NET_WM_WINDOW_TYPE_DND])?;
         c.create_gc(gc, window, &CreateGCAux::new())?.check()?;
-        Ok(Self { window, gc, mapped: false })
+        Ok(Self { window, gc, mapped: false, position: None, size: (1, 1) })
     }
 
     pub fn hide(&mut self, c: &RustConnection) -> Result<()> {
@@ -229,10 +261,31 @@ impl Layer {
         Ok(())
     }
 
+    /// A composited window retains its pixels while it moves. Resizing or
+    /// restacking it for every mouse sample can force expensive compositor work.
+    pub fn move_to(&mut self, c: &RustConnection, x: i32, y: i32) -> Result<()> {
+        if self.position != Some((x, y)) {
+            c.configure_window(self.window, &ConfigureWindowAux::new().x(x).y(y))?;
+            self.position = Some((x, y));
+        }
+        Ok(())
+    }
+
+    pub fn raise(&self, c: &RustConnection) -> Result<()> {
+        // Include unmapped effect windows so the next ripple is above the app.
+        c.configure_window(self.window, &ConfigureWindowAux::new().stack_mode(StackMode::ABOVE))?;
+        Ok(())
+    }
+
     pub fn paint(&mut self, c: &RustConnection, x: i32, y: i32, mut pic: Pixmap) -> Result<()> {
         let (w, h) = (pic.width(), pic.height());
-        let pos = ConfigureWindowAux::new().x(x).y(y).width(w).height(h).stack_mode(StackMode::ABOVE);
-        c.configure_window(self.window, &pos)?;
+        if self.size != (w, h) {
+            c.configure_window(self.window, &ConfigureWindowAux::new().x(x).y(y).width(w).height(h))?;
+            self.position = Some((x, y));
+            self.size = (w, h);
+        } else {
+            self.move_to(c, x, y)?;
+        }
         if !self.mapped {
             c.map_window(self.window)?.check()?;
             self.mapped = true;

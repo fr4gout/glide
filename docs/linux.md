@@ -29,6 +29,16 @@ Run `./GlidePanel` and press **Start**. Closing the settings window leaves Glide
 
 To run without GTK, start `./Glide` in a terminal. Stop with Ctrl+C or run `./Glide --quit` from a second terminal. No root access or changes to the installed cursor theme are needed. Glide does not add itself to startup.
 
+## Performance
+
+Choose **Cursor → Rendering** in GlidePanel. `./Glide --check` prints the selected mode and target frame rate. This is a scheduling target, not a measurement of the compositor.
+
+- **Auto** selects Lightweight when X11 exposes neither DRI3 nor NV-GLX. This is a heuristic. Select a mode manually if your driver or a remote session behaves differently.
+- **Lightweight** keeps a cursor image on the X server and moves it at up to 60 Hz with a shorter glide. It skips screen reads, animated shape changes, stretching, trails and breathing. Glass stays clear and contrast uses a fixed outline. During a drag it returns control to the native pointer until release. Use this mode if moving the mouse slows other windows.
+- **Full** follows the fastest active display reported by RandR (up to 360 Hz, 120 Hz fallback). Screen reads for refraction are limited to 30 per second and suspended while a button is held.
+
+If windows stutter even with Glide stopped, check the renderer with `glxinfo -B` from mesa-utils. An output of `llvmpipe` indicates CPU rendering.
+
 ## Controls
 
 The panel offers Glass, Metal, Ink, Clay, high contrast, three motion presets, size, glide strength, no delay, stretching, click ripples, drag trails, the scroll bead, shake to find, breathing and the focus timer. Both programs use `$XDG_CONFIG_HOME/glide/settings.txt` (normally `~/.config/glide/settings.txt`). Changes apply while Glide is running.
@@ -37,6 +47,7 @@ The panel offers Glass, Metal, Ink, Clay, high contrast, three motion presets, s
 |:--|:--|
 | `./Glide --status` | Check whether Glide is running, paused or stopped |
 | `./Glide --settings` | List supported names, current values, minima and maxima |
+| `./Glide --set render 2` | Select Auto (0), Full (1) or Lightweight (2) |
 | `./Glide --set size 150` | Set the size to 150% (50–300) |
 | `./Glide --set material 0` | Select Glass (0), Metal (1), Ink (2) or Clay (3) |
 | `./Glide --set feel 2` | Select Crisp (0), Smooth (1) or Liquid (2) |

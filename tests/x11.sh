@@ -44,6 +44,19 @@ client=$!
 sleep 0.2
 xdotool mousemove 100 100
 sleep 0.5
+"$GLIDE" --set render 2
+sleep 0.35
+xdotool mousedown 1
+sleep 0.15
+xdotool mousemove 175 125
+sleep 0.2
+if xdotool search --onlyvisible --name '^Glide$'; then exit 1; fi
+xdotool mouseup 1
+sleep 0.2
+xdotool search --onlyvisible --name '^Glide$' >/dev/null
+"$GLIDE" --set render 1
+xdotool mousemove 100 100
+sleep 0.35
 xdotool click 1 click 4
 grep -q 'root:(100,100)' "$XDG_CONFIG_HOME/events"
 grep -q 'button 1,' "$XDG_CONFIG_HOME/events"

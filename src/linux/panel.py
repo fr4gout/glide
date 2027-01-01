@@ -34,6 +34,8 @@ class Panel(Gtk.Window):
             self.values[key] = (int(value), int(low), int(high))
         self.state = command("--status")
         self.child = None
+        self.automatic = command("--auto-render")
+        self.full_effects = []
 
         header = Gtk.HeaderBar(title="Glide", show_close_button=True)
         self.start = Gtk.Button()
@@ -47,6 +49,7 @@ class Panel(Gtk.Window):
         box.add(Gtk.StackSwitcher(stack=stack, halign=Gtk.Align.CENTER))
         box.add(stack)
         cursor = self.page(stack, "Cursor")
+        self.choice(cursor, "render", "Rendering", [f"Auto ({self.automatic})", "Full", "Lightweight"])
         self.choice(cursor, "material", "Material", ["Glass", "Metal", "Ink", "Clay"])
         self.choice(cursor, "feel", "Motion", ["Crisp", "Smooth", "Liquid"])
         self.number(cursor, "size", "Size (%)")
@@ -65,6 +68,10 @@ class Panel(Gtk.Window):
             ("breathe", "Breathe at rest"),
         ]:
             self.check(effects, key, label)
+        self.light_note = Gtk.Label(label="Lightweight mode uses the system pointer during drags.",
+                                    wrap=True, max_width_chars=40, xalign=0, no_show_all=True)
+        effects.add(self.light_note)
+        self.render_mode(self.values["render"][0])
         timer = self.page(stack, "Focus")
         self.number(timer, "focus", "Duration (minutes)")
         self.focus = Gtk.Button(label="Start / stop focus timer")
@@ -98,6 +105,8 @@ class Panel(Gtk.Window):
         check = Gtk.CheckButton(label=label, active=bool(self.values[key][0]))
         check.connect("toggled", lambda w: self.save(key, int(w.get_active())))
         page.add(check)
+        if key in ("stretch", "tail", "bend", "breathe"):
+            self.full_effects.append(check)
         if key == "contrast":
             self.contrast = check
 
@@ -109,8 +118,18 @@ class Panel(Gtk.Window):
         combo.connect("changed", lambda w: self.save(key, w.get_active()))
         self.row(page, label, combo)
 
+    def render_mode(self, value):
+        light = value == 2 or (value == 0 and self.automatic == "Lightweight")
+        self.light_note.set_visible(light)
+        for check in self.full_effects:
+            check.set_sensitive(not light)
+
     def save(self, key, value):
-        if self.run("--set", key, str(value)) and key == "material":
+        if not self.run("--set", key, str(value)):
+            return
+        if key == "render":
+            self.render_mode(value)
+        if key == "material":
             self.contrast.set_active(False)
 
     def run(self, *args):
