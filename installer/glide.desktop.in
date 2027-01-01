@@ -1,0 +1,13 @@
+[Desktop Entry]
+Version=1.0
+Type=Application
+Name=Glide
+GenericName=Mouse Cursor Settings
+GenericName[ru]=Настройки курсора мыши
+Comment=Start Glide and customize cursor motion and appearance
+Comment[ru]=Запуск Glide и настройка движения и внешнего вида курсора
+Keywords=mouse;pointer;cursor;animation;
+Keywords[ru]=мышь;указатель;курсор;анимация;
+Categories=Utility;
+Terminal=false
+StartupWMClass=GlidePanel

@@ -5,6 +5,9 @@ use std::{env, fs, process::Command};
 
 fn main() {
     println!("cargo:rerun-if-changed=assets/glide.ico");
+    if env::var_os("CARGO_CFG_WINDOWS").is_none() {
+        return;
+    }
     let out = env::var("OUT_DIR").unwrap();
     let version = env::var("CARGO_PKG_VERSION").unwrap();
     let numbers = version.replace('.', ",");

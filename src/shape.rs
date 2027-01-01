@@ -39,7 +39,9 @@ const N: usize = 90;
 type Outline = [(f32, f32); N];
 
 /// Window size and hot spot in design pixels. The hot spot is (0, 0) in every outline.
+#[cfg(any(windows, test))]
 pub const SIZE: f32 = 150.0;
+#[cfg(any(windows, test))]
 pub const ORIGIN: f32 = 65.0;
 pub const BASE: f32 = 1.12;
 
@@ -638,7 +640,7 @@ mod tests {
         let mut artist = Artist::new();
         for n in 0..SHAPES * 5 * 3 * 2 * 4 {
             let (s, material, scale) = (n % SHAPES, n / SHAPES % 5, [0.5, 1.0, 2.3f32][n / SHAPES / 5 % 3]);
-            let (shadow, pull) = (n / SHAPES / 15 % 2 == 0, n / SHAPES / 30);
+            let (shadow, pull) = ((n / SHAPES / 15).is_multiple_of(2), n / SHAPES / 30);
             let mut g = Glide::new(0.0, 0.0);
             g.blend = [Spring::default(); SHAPES];
             g.blend[s].x = 1.0;

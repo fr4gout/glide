@@ -4,6 +4,7 @@
 
 [![Latest version](https://img.shields.io/github/v/release/fr4gout/glide?style=flat-square&label=version&labelColor=1b1f28&color=56617a)](https://github.com/fr4gout/glide/releases/latest)
 ![Windows 10 and 11](https://img.shields.io/badge/Windows-10%20%7C%2011-56617a?style=flat-square&labelColor=1b1f28)
+[![Linux X11](https://img.shields.io/badge/Linux-X11%20experimental-56617a?style=flat-square&labelColor=1b1f28)](docs/linux.md)
 ![Made with Rust](https://img.shields.io/badge/made%20with-Rust-56617a?style=flat-square&labelColor=1b1f28)
 [![MIT licence](https://img.shields.io/badge/licence-MIT-56617a?style=flat-square&labelColor=1b1f28)](LICENSE)
 
@@ -11,11 +12,13 @@ Your normal cursor jumps. Glide flows, with a soft, springy motion,<br>and your 
 
 <a href="https://github.com/fr4gout/glide/releases/latest"><img src="docs/download.png" width="220" alt="Download Glide"></a>
 
-[Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Privacy](#privacy) · [Build it yourself](#build-it-yourself)
+[Linux (X11)](docs/linux.md) · [Features](#features) · [Install](#install) · [Shortcuts](#shortcuts) · [Privacy](#privacy) · [Build it yourself](#build-it-yourself)
 
 <img src="docs/glide.webp" width="100%" alt="The cursor gliding around, changing shape and material, with a focus timer and badges">
 
 </div>
+
+> **Linux users** — See the [Linux setup and desktop support guide](docs/linux.md) for the experimental X11 port. Open `GlidePanel` and click **Install** to add Glide to your applications menu. Tested on Cinnamon with compositing enabled. Wayland is unsupported. The installer and feature descriptions below cover Windows.
 
 ## Features
 
@@ -166,7 +169,8 @@ The installer appears in `release/`. For the programs alone, Visual Studio's bui
 
 | File | What it holds |
 |:--|:--|
-| `src/main.rs` | The cursor program |
+| `src/cursor.rs`, `src/windows.rs` | Cursor entry point and Windows integration |
+| `src/linux/` | X11 cursor integration and GTK settings panel |
 | `src/glide.rs` | The motion |
 | `src/pace.rs` | When to draw, so that it shows without waiting |
 | `src/shape.rs` | Cursor outlines, the four materials and high contrast |
@@ -175,7 +179,7 @@ The installer appears in `release/`. For the programs alone, Visual Studio's bui
 | `src/mic.rs` | Whether you are muted, in Windows or in a call |
 | `src/sense.rs` | Browser cursors, typing, Caps Lock, language and copy signals, click sounds |
 | `src/settings.rs` | Every setting |
-| `src/panel.rs`, `ui/panel.html` | The panel near the clock and the app window |
+| `src/settings_window.rs`, `src/windows_panel.rs`, `ui/panel.html` | The panel near the clock and the app window |
 | `src/update.rs` | Looking for, checking and installing updates |
 | `examples/art.rs` | Draws the cursor pictures (`cargo run --release --example art`) |
 | `examples/icon.rs` | Draws the app icon |

@@ -2,11 +2,13 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering::Relaxed};
+#[cfg(windows)]
 use windows_sys::Win32::System::Registry::*;
+#[cfg(windows)]
 use windows_sys::core::w;
 
 /// name, default, lowest, highest
-pub const KEYS: [(&str, u32, u32, u32); 31] = [
+pub const KEYS: [(&str, u32, u32, u32); 31 + cfg!(target_os = "linux") as usize] = [
     ("on", 1, 0, 1),
     ("feel", 1, 0, 2),
     ("material", 0, 0, 3),
@@ -38,6 +40,8 @@ pub const KEYS: [(&str, u32, u32, u32); 31] = [
     ("key_focus", 1, 0, 1),
     ("key_mic", 1, 0, 1),
     ("instant", 0, 0, 1),
+    #[cfg(target_os = "linux")]
+    ("render", 0, 0, 2),
 ];
 pub const ON: usize = 0;
 pub const FEEL: usize = 1;
@@ -80,6 +84,9 @@ pub const KEY_FOCUS: usize = 28;
 pub const KEY_MIC: usize = 29;
 /// No delay: the cursor is exactly where the mouse is, and only its shape is springy.
 pub const INSTANT: usize = 30;
+/// Automatic, full effects, or low compositor load.
+#[cfg(target_os = "linux")]
+pub const RENDER: usize = 31;
 
 pub type Values = [u32; KEYS.len()];
 
@@ -124,15 +131,30 @@ pub fn parse(text: &str, mut values: Values) -> Values {
     values
 }
 
+#[cfg(windows)]
 fn file() -> Option<PathBuf> {
     Some(Path::new(&std::env::var_os("APPDATA")?).join("Glide").join("settings.txt"))
+}
+
+#[cfg(target_os = "linux")]
+pub fn file() -> Option<PathBuf> {
+    let config = std::env::var_os("XDG_CONFIG_HOME")
+        .map(PathBuf::from)
+        .filter(|p| p.is_absolute())
+        .or_else(|| Some(Path::new(&std::env::var_os("HOME")?).join(".config")))?;
+    Some(config.join("glide/settings.txt"))
 }
 
 /// False when there was nothing saved yet, which means this is the first run.
 pub fn load() -> bool {
     let text = file().and_then(|f| std::fs::read_to_string(f).ok());
-    let mut defaults = KEYS.map(|k| k.1);
-    defaults[SIZE] = windows_pointer_percent();
+    let defaults = KEYS.map(|k| k.1);
+    #[cfg(windows)]
+    let defaults = {
+        let mut values = defaults;
+        values[SIZE] = windows_pointer_percent();
+        values
+    };
     for (now, v) in NOW.iter().zip(parse(text.as_deref().unwrap_or(""), defaults)) {
         now.store(v, Relaxed);
     }
@@ -151,6 +173,7 @@ pub fn save() {
 }
 
 /// The pointer size chosen in Windows' accessibility settings, so Glide starts out matching it.
+#[cfg(windows)]
 pub fn windows_pointer_percent() -> u32 {
     let (mut base, mut len) = (32u32, 4u32);
     let at = w!("Control Panel\\Cursors");
