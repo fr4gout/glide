@@ -2,6 +2,7 @@
 //! calling with. The microphone is never listened to, and nothing else in that app is looked at or kept.
 
 use crate::settings;
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering::Relaxed};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::HWND;
@@ -50,9 +51,7 @@ pub fn watch() {
                 before = now;
             }
             let users = users().unwrap_or_default();
-            if users.is_empty() {
-                button.found = None;
-            }
+            button.keep(|app| users.iter().any(|u| u.0 == app));
             let silent = !users.is_empty() && users.iter().all(|u| u.1);
             let muted = news || silent || users.iter().find_map(|u| button.pressed(&u.0)) == Some(true);
             STATE.store(if muted { MUTED } else { !users.is_empty() as u8 * LIVE }, Relaxed);
@@ -300,12 +299,12 @@ fn verdict(name: &str, on: Option<bool>, browser: bool) -> Option<bool> {
     }
 }
 
-/// The mute button of a call app, found the way screen readers find it.
+/// The mute buttons of call apps, found the way screen readers find them.
 #[derive(Default)]
 struct Button {
     ui: Option<IUIAutomation>,
-    found: Option<(String, IUIAutomationElement)>,
-    searched: Option<Instant>,
+    /// For each app its button, if it has one, and when it was last searched for.
+    apps: HashMap<String, (Option<IUIAutomationElement>, Instant)>,
 }
 
 impl Button {
@@ -314,22 +313,26 @@ impl Button {
         if app.is_empty() {
             return None;
         }
-        if let Some((of, button)) = &self.found
-            && of == app
-            && let Some((muted, _)) = read(button, app)
-        {
-            return Some(muted);
+        if let Some((found, searched)) = self.apps.get_mut(app) {
+            if let Some((muted, _)) = found.as_ref().and_then(|button| read(button, app)) {
+                return Some(muted);
+            }
+            *found = None;
+            // going through a whole window takes a moment, so not too often
+            if searched.elapsed() < Duration::from_secs(2) {
+                return None;
+            }
         }
-        self.found = None;
-        // going through a whole window takes a moment, so not too often
-        if self.searched.is_some_and(|t| t.elapsed() < Duration::from_secs(2)) {
-            return None;
-        }
-        self.searched = Some(Instant::now());
+        self.apps.insert(app.to_string(), (None, Instant::now()));
         let button = self.search(app).ok()??;
         let muted = read(&button, app)?.0;
-        self.found = Some((app.to_string(), button));
+        self.apps.get_mut(app)?.0 = Some(button);
         Some(muted)
+    }
+
+    /// Lets go of the buttons of apps that no longer use the microphone.
+    fn keep(&mut self, uses: impl Fn(&str) -> bool) {
+        self.apps.iter_mut().filter(|a| !uses(a.0)).for_each(|a| a.1.0 = None);
     }
 
     fn search(&mut self, app: &str) -> Result<Option<IUIAutomationElement>> {
@@ -417,6 +420,36 @@ mod tests {
         assert_eq!(verdict("Unmute (m)", None, true), None);
         assert_eq!(verdict("Deafen", Some(true), false), None);
         assert_eq!(verdict("Muted Words", None, false), None);
+    }
+
+    /// A recorder or a voice changer uses the microphone too, but has no mute button.
+    #[test]
+    fn an_app_without_a_mute_button_does_not_hide_the_one_of_another() {
+        use std::ptr::{null, null_mut};
+        use windows_sys::core::w;
+        let (ready, started) = std::sync::mpsc::channel();
+        std::thread::spawn(move || unsafe {
+            // buttons of a hidden window are not found, so it is shown, but outside the screen
+            let (quiet, style) = (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WS_POPUP | WS_VISIBLE);
+            let (x, y, none) = (-30000, -30000, null_mut());
+            let window = CreateWindowExW(quiet, w!("Static"), w!("A call"), style, x, y, 200, 100, none, null_mut(), null_mut(), null());
+            let style = WS_CHILD | WS_VISIBLE;
+            CreateWindowExW(0, w!("Button"), w!("Unmute"), style, 0, 0, 90, 30, window, null_mut(), null_mut(), null());
+            _ = ready.send(());
+            let mut msg = std::mem::zeroed();
+            while GetMessageW(&mut msg, null_mut(), 0, 0) > 0 {
+                DispatchMessageW(&msg);
+            }
+        });
+        started.recv().unwrap();
+        unsafe { _ = CoInitializeEx(None, COINIT_MULTITHREADED) };
+        let call = program(std::process::id());
+        assert_eq!(Button::default().pressed(&call), Some(true), "alone");
+        let mut button = Button::default();
+        for _ in 0..2 {
+            assert_eq!(button.pressed("recorder.exe"), None);
+            assert_eq!(button.pressed(&call), Some(true), "after the recorder");
+        }
     }
 
     /// Prints what Glide would show right now: cargo test --release mute_state -- --ignored --nocapture
