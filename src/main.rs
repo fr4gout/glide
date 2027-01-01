@@ -71,6 +71,8 @@ static UNDRESSED: AtomicBool = AtomicBool::new(false);
 static SHADED: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ICON: AtomicIsize = AtomicIsize::new(0);
+/// The language of its tip.
+static TIP: AtomicU32 = AtomicU32::new(0);
 /// When focus time ends, in milliseconds since Windows started (0 when off), and how long it is in total.
 static FOCUS_END: AtomicU64 = AtomicU64::new(0);
 static FOCUS_LEN: AtomicU64 = AtomicU64::new(1);
@@ -289,7 +291,8 @@ fn hear_hands(hwnd: HWND) -> bool {
 }
 
 fn sorry() {
-    unsafe { MessageBoxW(null_mut(), wide("sorry_start").as_ptr(), w!("Glide"), MB_ICONWARNING) };
+    settings::load(); // for the language, because this can come before anything else
+    unsafe { MessageBoxW(null_mut(), wide("sorry_start").as_ptr(), w!("Glide"), MB_ICONWARNING | words::box_side()) };
 }
 
 fn open_settings() {
@@ -383,12 +386,12 @@ unsafe fn run() {
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
         let mut artist = Artist::new();
         ICON.store(tray_icon() as isize, Relaxed);
-        tray(hwnd, NIM_ADD);
+        tray(hwnd, NIM_ADD, false);
         mic::watch();
         let eye = Eye::new([fx_window.hwnd, tag_window.hwnd, dot_window.hwnd, hwnd]);
         // hiding the normal cursor needs this, and it has to come after the eye
         if MagInitialize() == 0 {
-            tray(hwnd, NIM_DELETE);
+            tray(hwnd, NIM_DELETE, false);
             return sorry();
         }
 
@@ -443,7 +446,7 @@ unsafe fn run() {
             let mut msg: MSG = std::mem::zeroed();
             while PeekMessageW(&mut msg, null_mut(), 0, 0, PM_REMOVE) != 0 {
                 if msg.message == WM_QUIT {
-                    tray(hwnd, NIM_DELETE);
+                    tray(hwnd, NIM_DELETE, false);
                     return;
                 }
                 DispatchMessageW(&msg);
@@ -1035,8 +1038,8 @@ unsafe fn undress() {
     unsafe { SystemParametersInfoW(SPI_SETCURSORS, 0, null_mut(), 0) };
 }
 
-/// Adds or removes the icon near the clock. NIM_MODIFY is only used to announce an update.
-unsafe fn tray(hwnd: HWND, what: NOTIFY_ICON_MESSAGE) {
+/// Adds, changes or removes the icon near the clock, and can announce an update there.
+unsafe fn tray(hwnd: HWND, what: NOTIFY_ICON_MESSAGE, news: bool) {
     unsafe {
         let mut n: NOTIFYICONDATAW = std::mem::zeroed();
         n.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
@@ -1045,10 +1048,11 @@ unsafe fn tray(hwnd: HWND, what: NOTIFY_ICON_MESSAGE) {
         n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
         n.uCallbackMessage = TRAY;
         n.hIcon = ICON.load(Relaxed) as HICON;
+        TIP.store(get(settings::LANGUAGE), Relaxed);
         for (to, from) in n.szTip.iter_mut().zip(word("tip").encode_utf16()) {
             *to = from;
         }
-        if what == NIM_MODIFY {
+        if news {
             n.uFlags |= NIF_INFO;
             for (to, from) in n.szInfoTitle.iter_mut().zip(word("news_title").encode_utf16()) {
                 *to = from;
@@ -1098,7 +1102,8 @@ unsafe fn menu(hwnd: HWND) {
         let mut at = POINT { x: 0, y: 0 };
         GetCursorPos(&mut at);
         SetForegroundWindow(hwnd); // or the menu would not close when clicking elsewhere
-        let picked = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN, at.x, at.y, 0, hwnd, null()) as usize;
+        let side = if words::right_to_left() { TPM_LAYOUTRTL } else { 0 };
+        let picked = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | side, at.x, at.y, 0, hwnd, null()) as usize;
         DestroyMenu(m);
         match picked {
             SETTINGS => panel(&["--window"]),
@@ -1135,13 +1140,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
                 }
                 return DefWindowProcW(hwnd, msg, wp, lp); // it frees the input
             }
-            RELOAD => _ = settings::load(),
+            RELOAD => {
+                settings::load();
+                if get(settings::LANGUAGE) != TIP.load(Relaxed) {
+                    tray(hwnd, NIM_MODIFY, false);
+                }
+            }
             FOCUS => focus(hwnd, (wp as u64).min(180 * 60)),
             NEWER => {
                 // once per run is enough; the panel keeps showing it
                 static TOLD: AtomicBool = AtomicBool::new(false);
                 if !TOLD.swap(true, Relaxed) {
-                    tray(hwnd, NIM_MODIFY);
+                    tray(hwnd, NIM_MODIFY, true);
                 }
             }
             TRAY if matches!(lp as u32, WM_LBUTTONUP | NOTE_CLICKED) => open_settings(),
@@ -1149,7 +1159,7 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             WM_DISPLAYCHANGE | WM_THEMECHANGED => UNDRESSED.store(true, Relaxed),
             WM_SETTINGCHANGE if wp as u32 == SPI_SETCURSORS => UNDRESSED.store(true, Relaxed),
             WM_CLOSE | WM_ENDSESSION => PostQuitMessage(0),
-            _ if msg == TASKBAR_CREATED.load(Relaxed) && msg != 0 => tray(hwnd, NIM_ADD),
+            _ if msg == TASKBAR_CREATED.load(Relaxed) && msg != 0 => tray(hwnd, NIM_ADD, false),
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
         }
         0

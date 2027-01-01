@@ -6,7 +6,7 @@ use windows_sys::Win32::System::Registry::*;
 use windows_sys::core::w;
 
 /// name, default, lowest, highest
-pub const KEYS: [(&str, u32, u32, u32); 33] = [
+pub const KEYS: [(&str, u32, u32, u32); 34] = [
     ("on", 1, 0, 1),
     ("feel", 1, 0, 2),
     ("material", 0, 0, 4),
@@ -40,6 +40,7 @@ pub const KEYS: [(&str, u32, u32, u32); 33] = [
     ("instant", 0, 0, 1),
     ("color", 0xC1DCC1, 0, 0xFFFFFF),
     ("drops", 0, 0, 1),
+    ("language", 0, 0, 1),
 ];
 pub const ON: usize = 0;
 pub const FEEL: usize = 1;
@@ -86,6 +87,8 @@ pub const INSTANT: usize = 30;
 pub const COLOR: usize = 31;
 /// Drops that fall off the cursor while it moves.
 pub const DROPS: usize = 32;
+/// What Glide speaks, by its place in words.rs. Starts out as what Windows speaks.
+pub const LANGUAGE: usize = 33;
 
 pub type Values = [u32; KEYS.len()];
 
@@ -139,6 +142,7 @@ pub fn load() -> bool {
     let text = file().and_then(|f| std::fs::read_to_string(f).ok());
     let mut defaults = KEYS.map(|k| k.1);
     defaults[SIZE] = windows_pointer_percent();
+    defaults[LANGUAGE] = crate::words::windows_language();
     for (now, v) in NOW.iter().zip(parse(text.as_deref().unwrap_or(""), defaults)) {
         now.store(v, Relaxed);
     }

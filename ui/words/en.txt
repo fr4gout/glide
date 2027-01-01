@@ -96,6 +96,10 @@ focus_longer Longer
 focus_min {n} min
 
 # App
+language Language
+# these two are the same in every language, so that everyone finds their own
+english English
+arabic العربية
 look Look
 share When I share or record
 share_more People see it glide, just like you do

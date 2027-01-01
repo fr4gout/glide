@@ -316,7 +316,7 @@ fn handle(window: &Window, what: &str) {
 }
 
 fn no_webview() {
-    unsafe { MessageBoxW(null_mut(), words::wide("sorry_webview").as_ptr(), w!("Glide"), MB_ICONWARNING) };
+    unsafe { MessageBoxW(null_mut(), words::wide("sorry_webview").as_ptr(), w!("Glide"), MB_ICONWARNING | words::box_side()) };
 }
 
 fn main() {

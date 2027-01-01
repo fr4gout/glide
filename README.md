@@ -54,6 +54,7 @@ Not only the arrow. The hand, text, loading, zoom, grab, move, resize and scroll
 | **Drops** | Small drops fall off the cursor while it moves. Off at first, turn it on under Motion |
 | **Zoom&nbsp;and&nbsp;grab** | A magnifier over pictures you can zoom, and a hand over maps you can drag, in Chrome and Edge |
 | **Shake to find** | Lost the cursor? Shake the mouse |
+| **Languages** | English and Arabic, from right to left. Starts in the language of your Windows, and you can change it under App |
 | **Calm** | It breathes when it rests, and fades away while a video plays |
 
 ### Light and dark
@@ -178,7 +179,7 @@ The installer appears in `release/`. For the programs alone, Visual Studio's bui
 | `src/sense.rs` | Browser cursors, typing, Caps Lock, language and copy signals, click sounds |
 | `src/settings.rs` | Every setting |
 | `src/panel.rs`, `ui/panel.html` | The panel near the clock and the app window |
-| `src/words.rs`, `ui/words/en.txt` | Everything Glide says |
+| `src/words.rs`, `ui/words` | Everything Glide says, one file for each language |
 | `src/update.rs` | Looking for, checking and installing updates |
 | `examples/art.rs` | Draws the cursor pictures (`cargo run --release --example art`) |
 | `examples/icon.rs` | Draws the app icon |
