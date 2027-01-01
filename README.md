@@ -45,6 +45,7 @@ Not only the arrow. The hand, text, loading, zoom, grab, move and resize cursors
 
 | Feature | What it does |
 |:--|:--|
+| **No delay** | Turn it on and the cursor is exactly where your mouse is, while its shape stays liquid |
 | **Three feels** | Crisp, Smooth or Liquid, with a slider for how much it glides |
 | **Any size** | From 50% to 300% |
 | **Badges** | Typing, Caps Lock, copied, keyboard language and your mic, even when you are muted in Discord and other call apps |
@@ -167,6 +168,7 @@ The installer appears in `release/`. For the programs alone, Visual Studio's bui
 |:--|:--|
 | `src/main.rs` | The cursor program |
 | `src/glide.rs` | The motion |
+| `src/pace.rs` | When to draw, so that it shows without waiting |
 | `src/shape.rs` | Cursor outlines, the four materials and high contrast |
 | `src/fx.rs` | Tail, clicks, scroll bead, badges and focus drop |
 | `src/overlay.rs` | The see-through windows and the screen reader for the glass |

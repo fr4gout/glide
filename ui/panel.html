@@ -134,6 +134,7 @@ input[type=checkbox]:checked::after{transform:translateX(18px);background:var(--
   <div class="page">
    <div class="s seg" data-pick="feel" role="group" aria-label="Feel"></div>
    <label class="s slide" data-slide="strength"><b>Strength</b><output></output><input type="range" min="0" max="200" step="5" aria-label="Strength"></label>
+   <div class="s rows"><label class="row"><span>No delay<small>Moves exactly with your mouse instead of gliding behind it</small></span><input type="checkbox" data-key="instant"></label></div>
    <div class="s rows"><label class="row"><span>Real mouse position<small>A dot leads while the cursor catches up</small></span><input type="checkbox" data-key="dot"></label><label class="row">Stretch and lean<input type="checkbox" data-key="stretch"></label><label class="row">Click effect<input type="checkbox" data-key="clicks"></label><label class="row">Click sound<input type="checkbox" data-key="sound"></label><label class="row">Scroll bead<input type="checkbox" data-key="scroll"></label><label class="row">Tail while dragging<input type="checkbox" data-key="tail"></label><label class="row">Shake to find it<input type="checkbox" data-key="shake"></label></div>
   </div>
   <div class="page">
@@ -164,7 +165,7 @@ const BIG=location.pathname==='/window',$=i=>document.getElementById(i);
 (BIG?$('panel'):$('win')).remove();
 const all=(q,r=document)=>[...r.querySelectorAll(q)],P=$('panel'),say=(id,t)=>{const e=$(id);if(e&&e.textContent!==t)e.textContent=t};
 const send=m=>window.ipc?.postMessage(m);
-const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,keys:1,key_glide:1,key_size:1,key_focus:1,key_mic:1,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
+const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,keys:1,key_glide:1,key_size:1,key_focus:1,key_mic:1,instant:0,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
 const NAMES={material:['Glass','Metal','Ink','Clay'],feel:['Crisp','Smooth','Liquid'],mic:['Off','Muted','Always'],look:['Windows','Light','Dark'],share:['Screen','One window'],tab:['Cursor','Motion','Badges','App']};
 const BADGES=['mic','typing','caps','lang','copied'],used={},later={};
 let end=0;

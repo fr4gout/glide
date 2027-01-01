@@ -4,6 +4,7 @@ mod fx;
 mod glide;
 mod mic;
 mod overlay;
+mod pace;
 mod sense;
 #[allow(dead_code)] // the settings window uses the rest
 mod settings;
@@ -13,6 +14,7 @@ mod text;
 use fx::{Effects, Scene, Tag, TagInput};
 use glide::{Glide, Input, Shake, breath, feel};
 use overlay::{Eye, Overlay, dib, to_bgra};
+use pace::Pace;
 use settings::{get, is, set};
 use shape::*;
 use std::os::windows::process::CommandExt;
@@ -60,6 +62,10 @@ const SIZES: [u32; 5] = [75, 100, 150, 200, 300];
 static MENU_ASKED: AtomicBool = AtomicBool::new(false);
 /// Wheel movement since the last frame, 120 to a notch.
 static WHEEL: AtomicI32 = AtomicI32::new(0);
+/// Windows may have put its own cursors back, as it does with a new theme or screen.
+static UNDRESSED: AtomicBool = AtomicBool::new(false);
+/// Windows adds a shadow to every cursor.
+static SHADED: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static ICON: AtomicIsize = AtomicIsize::new(0);
 /// When focus time ends, in milliseconds since Windows started (0 when off), and how long it is in total.
@@ -103,7 +109,7 @@ impl MenuGlass {
         {
             let c = self.fits.filter(|f| f.0 == id).map_or(c, |f| f.1);
             let (pic, hot, c) = sketch(artist, shape, GLASS, c, dark, Some((&behind, at)));
-            unsafe { SetSystemCursor(icon(pic, Some(hot)), id) };
+            unsafe { wear(icon(pic, Some(hot)), id) };
             (self.drawn, self.fits) = (view, Some((id, c)));
         }
         unsafe {
@@ -114,6 +120,72 @@ impl MenuGlass {
             }
         }
         behind.brightness(at.x, at.y, near / 2).map_or(dark, |b| b < if dark { 140 } else { 115 })
+    }
+}
+
+/// Glide as the Windows cursor itself. Windows moves that one without us, so it is exactly as quick as the normal
+/// cursor however busy the computer is; all we do is change its picture. A window can never be that quick: it is
+/// put together with the rest of the screen, and by then the mouse is somewhere else.
+#[derive(Default)]
+struct Native {
+    /// The Windows cursor in use, and what is on it.
+    now: Option<(u32, Pixmap, (u32, u32))>,
+    /// The other ones, whose picture is out of date. Done one at a time, so that no frame has to wait for all.
+    stale: Vec<u32>,
+}
+
+/// The largest cursor that Windows was seen to show as it is.
+const WIDEST: i32 = 192;
+
+impl Native {
+    /// Changes what the cursor `id` looks like. False when it is too large for one, or Windows has no room for it.
+    unsafe fn show(&mut self, artist: &mut Artist, g: &Glide, look: Look, at: (i32, i32), opacity: u8, id: u32) -> bool {
+        let Some((pic, hot)) = portrait(artist, g, look, at, opacity) else { return false };
+        if self.now.as_ref().is_some_and(|n| n.0 == id && n.1 == pic && n.2 == hot) {
+            return true;
+        }
+        // whoever was in use last keeps the picture of that very moment, so tidy it up
+        if let Some(was) = self.now.as_ref().map(|n| n.0).filter(|was| *was != id && !self.stale.contains(was)) {
+            self.stale.push(was);
+        }
+        let done = unsafe { wear(icon(pic.clone(), Some(hot)), id) };
+        self.now = done.then_some((id, pic, hot));
+        done
+    }
+
+    /// Gives the cursor `id` the look it has at rest.
+    unsafe fn dress(artist: &mut Artist, shape: usize, id: u32, material: usize, c: f32, dark: bool) {
+        let look = Look { material, scale: c, time: 1.2, behind: None, corner: (0.0, 0.0), shadow: true };
+        if let Some((pic, hot)) = portrait(artist, &posing(shape, dark), look, (0, 0), 255) {
+            unsafe { wear(icon(pic, Some(hot)), id) };
+        }
+    }
+}
+
+/// The cursor with its tip at `at` on the screen, cut to size, and where in the picture the tip is.
+fn portrait(artist: &mut Artist, g: &Glide, look: Look, at: (i32, i32), opacity: u8) -> Option<(Pixmap, (u32, u32))> {
+    let look = Look { shadow: !SHADED.load(Relaxed), ..look };
+    let [x, y, x1, y1] = artist.reach(g, &look);
+    if x1 - x > WIDEST || y1 - y > WIDEST {
+        return None;
+    }
+    let mut pic = Pixmap::new((x1 - x) as u32, (y1 - y) as u32)?;
+    let look = Look { corner: ((at.0 + x) as f32, (at.1 + y) as f32), ..look };
+    artist.draw(&mut pic.as_mut(), g, (-x as f32, -y as f32), &look);
+    if opacity < 255 {
+        pic.data_mut().iter_mut().for_each(|b| *b = (*b as u32 * opacity as u32 / 255) as u8);
+    }
+    Some((pic, (-x as u32, -y as u32)))
+}
+
+/// Puts a picture on one of Windows' cursors, which then owns it.
+unsafe fn wear(cursor: HCURSOR, id: u32) -> bool {
+    unsafe {
+        let done = !cursor.is_null() && SetSystemCursor(cursor, id) != 0;
+        if !done && !cursor.is_null() {
+            DestroyCursor(cursor);
+        }
+        done
     }
 }
 
@@ -280,6 +352,10 @@ unsafe fn run() {
         ]
         .map(|(id, shape)| (LoadCursorW(null_mut(), id), shape, id as usize as u32));
         let mut worn = None;
+        let (mut native, mut native_dark, mut plain) = (Native::default(), false, false);
+        let mut pace = Pace::new();
+        // a frame is little work, but late is late
+        SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let mut menu_glass = MenuGlass::default();
 
         let mut g = Glide::new(0.0, 0.0);
@@ -292,6 +368,8 @@ unsafe fn run() {
         let (mut bending, mut waiting, mut tick_until) = (None, None::<f64>, 0.0);
         let (mut dragged, mut scrolled) = ((0.0, 0.0), -1.0);
         let mut seen = None;
+        // whether we are drawing at all, in our window or on Windows' own cursor
+        let mut active = false;
         let mut stranger = (null_mut(), None);
         let mut ask_at = 60.0;
         let mut was_at = (0, 0);
@@ -310,7 +388,33 @@ unsafe fn run() {
                 DispatchMessageW(&msg);
             }
             let asked = MENU_ASKED.swap(false, Relaxed);
+            // looking around ten times a second takes a moment, so it comes before the wait and never makes a frame late
             let now = start.elapsed().as_secs_f64();
+            if now - checked > 0.1 {
+                let mut at = POINT { x: 0, y: 0 };
+                GetCursorPos(&mut at);
+                checked = now;
+                let layout = Some(sense::layout()).filter(|l| !l.is_null()).unwrap_or(keyboard);
+                let now_on = std::array::from_fn(|i| get(settings::SHORTCUTS + i));
+                if (layout, now_on) != (keyboard, switches) {
+                    (keyboard, switches) = (layout, now_on);
+                    shortcuts(hwnd, layout);
+                }
+                place = place_of(at);
+                calm = animations_off();
+                SHADED.store(cursor_shadow(), Relaxed);
+                // with larger pointers chosen in Windows it might resize ours
+                plain = settings::windows_pointer_percent() == 100;
+                video = is(settings::VIDEO) && video_playing();
+                parts = news.parts(now);
+                screen = screen_at(at);
+                for w in [&fx_window, &tag_window, &cursor, &dot_window] {
+                    w.stay_on_top();
+                }
+            }
+            pace.wait();
+            let begun = Instant::now();
+            let now = (begun - start).as_secs_f64();
 
             let mut info = CURSORINFO { cbSize: size_of::<CURSORINFO>() as u32, ..std::mem::zeroed() };
             let readable = GetCursorInfo(&mut info) != 0;
@@ -326,25 +430,8 @@ unsafe fn run() {
                 MessageBeep(MB_OK);
                 news.done_until = now + 5.0;
                 parts = news.parts(now);
-                if cursor.visible && !calm {
+                if active && !calm {
                     effects.burst(tag.orb_at(scale, scale * g.size.x as f32), now);
-                }
-            }
-            if now - checked > 0.1 {
-                checked = now;
-                let layout = Some(sense::layout()).filter(|l| !l.is_null()).unwrap_or(keyboard);
-                let now_on = std::array::from_fn(|i| get(settings::SHORTCUTS + i));
-                if (layout, now_on) != (keyboard, switches) {
-                    (keyboard, switches) = (layout, now_on);
-                    shortcuts(hwnd, layout);
-                }
-                place = place_of(at);
-                calm = animations_off();
-                video = is(settings::VIDEO) && video_playing();
-                parts = news.parts(now);
-                screen = screen_at(at);
-                for w in [&fx_window, &tag_window, &cursor, &dot_window] {
-                    w.stay_on_top();
                 }
             }
             if now > ask_at {
@@ -385,11 +472,25 @@ unsafe fn run() {
             let stand_in = place == Place::Above && is(settings::ON) && !asked;
             // not while sharing: the menu would stay in the picture afterwards
             let menu_bend = stand_in && bend_wanted && !still;
-            let costume = (still || stand_in).then(|| (material, get(settings::SIZE), scale.to_bits(), dark, menu_bend));
+            // without any delay to draw we can be the Windows cursor itself, wherever Windows leaves its size alone
+            let exact = is(settings::INSTANT) || calm || get(settings::STRENGTH) == 0;
+            let ours = exact && plain && !stand_in && scale == GetDpiForSystem() as f32 / 96.0;
+            if UNDRESSED.swap(false, Relaxed) && worn.is_some() {
+                worn = None;
+            }
+            // our own ones follow light and dark one by one, see below
+            let costume =
+                (still || stand_in || ours).then(|| (material, get(settings::SIZE), scale.to_bits(), dark && !ours, menu_bend, ours));
             if (shape.is_some() || stand_in) && worn != Some(costume) {
                 for (_, shape, id) in known {
-                    SetSystemCursor(costume.map_or_else(|| blank(), |_| picture(&mut artist, shape, material, scale, dark)), id);
+                    if ours {
+                        Native::dress(&mut artist, shape, id, material, scale * get(settings::SIZE) as f32 / 100.0, dark);
+                    } else {
+                        wear(costume.map_or_else(|| blank(), |_| picture(&mut artist, shape, material, scale, dark)), id);
+                    }
                 }
+                (native, native_dark) = (Native::default(), dark);
+                seen = None; // draw, even if nothing moves
                 worn = Some(costume);
                 menu_glass = MenuGlass::default();
             } else if shape.is_none()
@@ -399,9 +500,10 @@ unsafe fn run() {
             {
                 // off the desktop we never draw, so there the cursors go back even if this one is not a Windows one
                 undress();
-                worn = None;
+                (worn, native) = (None, Native::default());
             }
             let Some(shape) = shape else {
+                active = false;
                 if hidden {
                     MagShowSystemCursor(1);
                     hidden = false;
@@ -434,7 +536,9 @@ unsafe fn run() {
             let shape = if shape != LOADER && now < tick_until { TICK } else { shape };
 
             let chosen = get(settings::SIZE) as f64 / 100.0;
-            if !cursor.visible {
+            if !active {
+                active = true;
+                seen = None; // nothing of us is on the screen yet, so draw even if the mouse is still
                 g = Glide::new(at.x as f64, at.y as f64);
                 g.size.x = chosen;
                 g.tone.x = dark as u8 as f64;
@@ -459,6 +563,21 @@ unsafe fn run() {
                 dark = b < if dark { 140 } else { 115 };
             }
 
+            // the Windows cursor to draw on, if this is one of them
+            let on = known.iter().find(|k| ours && k.0 == info.hCursor).map(|k| k.2);
+            if ours {
+                if std::mem::replace(&mut native_dark, dark) != dark {
+                    native.stale = known.map(|k| k.2).to_vec();
+                }
+                if let Some(id) = native.stale.pop()
+                    && on != Some(id)
+                    && let Some(k) = known.iter().find(|k| k.2 == id)
+                {
+                    Native::dress(&mut artist, k.1, id, material, scale * chosen as f32, dark);
+                    native.now.take_if(|n| n.0 == id);
+                }
+            }
+
             let wheel = WHEEL.swap(0, Relaxed);
             if (at.x, at.y) != stirred.1 || held || clicked || wheel != 0 {
                 (stirred.0, stirred.1) = (now, (at.x, at.y));
@@ -472,9 +591,8 @@ unsafe fn run() {
             }
             let secs = left.div_ceil(1000) as u32;
             let state = Some((
-                at.x,
-                at.y,
-                shape,
+                (at.x, at.y),
+                (shape, on),
                 held,
                 size.to_bits(),
                 scale.to_bits(),
@@ -507,7 +625,7 @@ unsafe fn run() {
 
             // at rest and nothing new: no redraw, just sleep until the mouse moves. The timeout
             // notices the shape changing under a still mouse.
-            let resting = cursor.visible && !moving;
+            let resting = !moving;
             if resting && breath == 0.0 && swell == 0.0 {
                 MsgWaitForMultipleObjects(0, null(), 0, 60, QS_ALLINPUT);
                 last = start.elapsed().as_secs_f64();
@@ -516,7 +634,7 @@ unsafe fn run() {
             seen = state;
 
             let feel = feel(get(settings::FEEL) as usize, material, is(settings::STRETCH), get(settings::STRENGTH) as f64 / 100.0);
-            let input = Input { x: at.x as f64, y: at.y as f64, clicked, held, shape, scale: scale as f64, calm, size, dark };
+            let input = Input { x: at.x as f64, y: at.y as f64, clicked, held, shape, scale: scale as f64, calm, exact, size, dark };
             let dt = now - last;
             last = now;
             g.step(&input, &feel, dt);
@@ -572,14 +690,24 @@ unsafe fn run() {
                     None => tag_window.hide(),
                 }
             }
-            // the window sits on whole pixels; the leftover fraction goes into the drawing
-            let room = (g.size.x as f32 * 4.0).ceil() / 4.0 * scale;
-            let px = (SIZE * room).ceil() as i32;
-            let corner = ((g.x.x as f32 - ORIGIN * room).floor(), (g.y.x as f32 - ORIGIN * room).floor());
-            let look = Look { material, scale: c * (1.0 + swell as f32), time: now as f32, behind, corner };
-            cursor.paint(corner.0 as i32, corner.1 as i32, px, px, |p| {
-                artist.draw(p, &g, (g.x.x as f32 - corner.0, g.y.x as f32 - corner.1), &look)
-            });
+            let look = Look { material, scale: c * (1.0 + swell as f32), time: now as f32, behind, corner: (0.0, 0.0), shadow: true };
+            let native_now = on.is_some_and(|id| native.show(&mut artist, &g, look, (at.x, at.y), cursor.opacity, id));
+            if native_now {
+                if hidden {
+                    MagShowSystemCursor(1);
+                    hidden = false;
+                }
+                cursor.hide();
+            } else {
+                // the window sits on whole pixels; the leftover fraction goes into the drawing
+                let room = (g.size.x as f32 * 4.0).ceil() / 4.0 * scale;
+                let px = (SIZE * room).ceil() as i32;
+                let corner = ((g.x.x as f32 - ORIGIN * room).floor(), (g.y.x as f32 - ORIGIN * room).floor());
+                let look = Look { material, scale: c * (1.0 + swell as f32), time: now as f32, behind, corner, shadow: true };
+                cursor.paint(corner.0 as i32, corner.1 as i32, px, px, |p| {
+                    artist.draw(p, &g, (g.x.x as f32 - corner.0, g.y.x as f32 - corner.1), &look)
+                });
+            }
             // where a click lands, while the cursor is still on its way there
             let behind = (at.x as f64 - g.x.x).hypot(at.y as f64 - g.y.x) as f32 / scale;
             let strength = if is(settings::DOT) { fx::dot_strength(behind) } else { 0.0 };
@@ -593,15 +721,15 @@ unsafe fn run() {
             } else {
                 dot_window.hide();
             }
-            if !hidden {
+            if !native_now && !hidden {
                 hidden = MagShowSystemCursor(0) != 0;
             }
 
             if resting {
                 // breathing is slow, so a few pictures a second are plenty
                 MsgWaitForMultipleObjects(0, null(), 0, 45, QS_ALLINPUT);
-            } else if DwmFlush() != 0 {
-                Sleep(8);
+            } else {
+                pace.show(begun.elapsed().as_secs_f64());
             }
         }
     }
@@ -628,6 +756,14 @@ unsafe fn animations_off() -> bool {
         let mut on = 1i32;
         SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, &mut on as *mut i32 as _, 0);
         on == 0
+    }
+}
+
+unsafe fn cursor_shadow() -> bool {
+    unsafe {
+        let mut on = 0i32;
+        SystemParametersInfoW(SPI_GETCURSORSHADOW, 0, &mut on as *mut i32 as _, 0);
+        on != 0
     }
 }
 
@@ -669,21 +805,25 @@ unsafe fn video_playing() -> bool {
 /// An icon, or a cursor when it has a hot spot. Null when Windows is out of memory for pictures.
 unsafe fn icon(mut pic: Pixmap, hot: Option<(u32, u32)>) -> HICON {
     unsafe {
-        let px = pic.width();
-        to_bgra(pic.data_mut());
-        let (color, bits) = dib(px as i32, px as i32);
+        let (px, tall) = (pic.width(), pic.height());
+        let (color, bits) = dib(px as i32, tall as i32);
         if color.is_null() {
             return null_mut();
         }
-        std::ptr::copy_nonoverlapping(pic.data().as_ptr(), bits, pic.data().len());
+        // Windows ignores transparency when there is only nothing, and shows a black square
+        pic.data_mut()[3] = pic.data()[3].max(1);
         // for old programs that know nothing of see-through colours: one bit for every pixel to leave alone
         let wide = (px.div_ceil(16) * 2) as usize;
-        let mut holes = vec![0u8; wide * px as usize];
+        let mut holes = vec![0u8; wide * tall as usize];
         for (i, _) in pic.pixels().iter().enumerate().filter(|(_, p)| p.alpha() < 128) {
             let (x, y) = (i % px as usize, i / px as usize);
             holes[y * wide + x / 8] |= 128 >> (x % 8);
         }
-        let mask = CreateBitmap(px as i32, px as i32, 1, 1, holes.as_ptr() as _);
+        // unlike a window, an icon wants its colours as they are, not already dimmed by their transparency
+        let mut data = pic.take_demultiplied();
+        to_bgra(&mut data);
+        std::ptr::copy_nonoverlapping(data.as_ptr(), bits, data.len());
+        let mask = CreateBitmap(px as i32, tall as i32, 1, 1, holes.as_ptr() as _);
         let (x, y) = hot.unwrap_or_default();
         let icon = CreateIconIndirect(&ICONINFO { fIcon: hot.is_none() as i32, xHotspot: x, yHotspot: y, hbmMask: mask, hbmColor: color });
         DeleteObject(color);
@@ -695,9 +835,7 @@ unsafe fn icon(mut pic: Pixmap, hot: Option<(u32, u32)>) -> HICON {
 /// A cursor with nothing on it. Some recorders draw a black and white one as a white square, so it is a
 /// colour one, with a single pixel nobody can see: Windows ignores transparency when there is only nothing.
 unsafe fn blank() -> HCURSOR {
-    let mut pic = Pixmap::new(32, 32).unwrap();
-    pic.data_mut()[3] = 1;
-    unsafe { icon(pic, Some((0, 0))) }
+    unsafe { icon(Pixmap::new(32, 32).unwrap(), Some((0, 0))) }
 }
 
 /// Glide standing still, as a normal Windows cursor.
@@ -706,13 +844,19 @@ unsafe fn picture(artist: &mut Artist, shape: usize, material: usize, scale: f32
     unsafe { icon(pic, Some(hot)) }
 }
 
+/// The cursor standing still in one shape.
+fn posing(shape: usize, dark: bool) -> Glide {
+    let mut g = Glide::new(0.0, 0.0);
+    g.blend.iter_mut().enumerate().for_each(|(i, b)| b.x = (i == shape) as u8 as f64);
+    g.tone.x = dark as u8 as f64;
+    g
+}
+
 type Under<'a> = Option<(&'a Behind, POINT)>;
 
 /// That picture, where its tip is, and the scale that made it fit. Glass bends what is under it.
 fn sketch(artist: &mut Artist, shape: usize, material: usize, mut c: f32, dark: bool, under: Under) -> (Pixmap, (u32, u32), f32) {
-    let mut g = Glide::new(0.0, 0.0);
-    g.blend.iter_mut().enumerate().for_each(|(i, b)| b.x = (i == shape) as u8 as f64);
-    g.tone.x = dark as u8 as f64;
+    let g = posing(shape, dark);
     // Windows squeezes anything larger than this, and the tip would no longer be where the mouse is
     let most = unsafe { GetSystemMetrics(SM_CXCURSOR) }.max(32) as u32;
     loop {
@@ -720,7 +864,7 @@ fn sketch(artist: &mut Artist, shape: usize, material: usize, mut c: f32, dark: 
         let px = hot + (40.0 * c).ceil() as u32;
         let mut pic = Pixmap::new(px, px).unwrap();
         let corner = under.map_or((0.0, 0.0), |(_, at)| ((at.x - hot as i32) as f32, (at.y - hot as i32) as f32));
-        let look = Look { material, scale: c, time: 1.2, behind: under.map(|u| u.0), corner };
+        let look = Look { material, scale: c, time: 1.2, behind: under.map(|u| u.0), corner, shadow: !SHADED.load(Relaxed) };
         artist.draw(&mut pic.as_mut(), &g, (hot as f32, hot as f32), &look);
         let drawn = pic.pixels().iter().enumerate().filter(|(_, p)| p.alpha() > 24).map(|(i, _)| (i as u32 % px, i as u32 / px));
         let (x, y, x1, y1) = drawn.fold((hot, hot, hot, hot), |b, (x, y)| (b.0.min(x), b.1.min(y), b.2.max(x), b.3.max(y)));
@@ -851,6 +995,8 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             TRAY if matches!(lp as u32, WM_LBUTTONUP | NOTE_CLICKED) => open_settings(),
             TRAY if lp as u32 == WM_RBUTTONUP => MENU_ASKED.store(true, Relaxed),
+            WM_DISPLAYCHANGE | WM_THEMECHANGED => UNDRESSED.store(true, Relaxed),
+            WM_SETTINGCHANGE if wp as u32 == SPI_SETCURSORS => UNDRESSED.store(true, Relaxed),
             WM_CLOSE | WM_ENDSESSION => PostQuitMessage(0),
             _ if msg == TASKBAR_CREATED.load(Relaxed) && msg != 0 => tray(hwnd, NIM_ADD),
             _ => return DefWindowProcW(hwnd, msg, wp, lp),

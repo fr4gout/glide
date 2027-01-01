@@ -374,6 +374,8 @@ pub struct Look<'a> {
     pub behind: Option<&'a Behind>,
     /// Where the canvas's top left corner is on the screen.
     pub corner: (f32, f32),
+    /// Off where Windows adds a shadow of its own.
+    pub shadow: bool,
 }
 
 impl Artist {
@@ -479,12 +481,27 @@ impl Artist {
         line(&[(x, y + 7.2), (x, y + 7.3)], 2.2, help);
     }
 
-    /// Draws the cursor with its hot spot at `at`, in pixels of `out`.
-    pub fn draw(&mut self, out: &mut PixmapMut, g: &Glide, at: (f32, f32), look: &Look) {
-        let scale = look.scale;
+    /// How far a drawing gets from the hot spot in whole pixels: left, top, right, bottom.
+    pub fn reach(&mut self, g: &Glide, look: &Look) -> [i32; 4] {
+        self.flow(g, look);
+        let edge = self.edge(g, (0.0, 0.0), look.scale);
+        let far = edge.iter().fold([0.0f32; 4], |b, p| [b[0].min(p.0), b[1].min(p.1), b[2].max(p.0), b[3].max(p.1)]);
+        // the lines around the outline, and below it the shadow
+        let (line, drop) = (3.4 * look.scale + 2.0, if look.shadow { 4.6 * look.scale + 2.0 } else { 0.0 });
+        [(far[0] - line).floor(), (far[1] - line).floor(), (far[2] + line.max(drop)).ceil(), (far[3] + line.max(drop)).ceil()]
+            .map(|v| v as i32)
+    }
+
+    fn flow(&mut self, g: &Glide, look: &Look) {
         if g.blend[LOADER].x > 0.001 {
             self.shapes[LOADER] = stream(look.time, look.material);
         }
+    }
+
+    /// Draws the cursor with its hot spot at `at`, in pixels of `out`.
+    pub fn draw(&mut self, out: &mut PixmapMut, g: &Glide, at: (f32, f32), look: &Look) {
+        let scale = look.scale;
+        self.flow(g, look);
         let edge = self.edge(g, at, scale);
         let mut pb = PathBuilder::new();
         pb.move_to(edge[0].0, edge[0].1);
@@ -496,12 +513,14 @@ impl Artist {
 
         let Some(mut inside) = Mask::new(out.width(), out.height()) else { return };
         inside.fill_path(&path, FillRule::Winding, true, id);
-        // the shadow stays outside, or it would show through and turn the glass grey
-        let mut outside = inside.clone();
-        outside.invert();
-        for (d, a) in [(1.5, 0.12), (3.0, 0.09), (4.5, 0.05)] {
-            let t = Transform::from_translate(d * 0.5 * scale, d * scale);
-            out.fill_path(&path, &solid(rgba(0, 0, 0, a)), FillRule::Winding, t, Some(&outside));
+        if look.shadow {
+            // the shadow stays outside, or it would show through and turn the glass grey
+            let mut outside = inside.clone();
+            outside.invert();
+            for (d, a) in [(1.5, 0.12), (3.0, 0.09), (4.5, 0.05)] {
+                let t = Transform::from_translate(d * 0.5 * scale, d * scale);
+                out.fill_path(&path, &solid(rgba(0, 0, 0, a)), FillRule::Winding, t, Some(&outside));
+            }
         }
 
         let b = path.bounds();
@@ -584,7 +603,7 @@ mod tests {
     use crate::glide::Spring;
 
     fn look(material: usize, scale: f32) -> Look<'static> {
-        Look { material, scale, time: 1.2, behind: None, corner: (0.0, 0.0) }
+        Look { material, scale, time: 1.2, behind: None, corner: (0.0, 0.0), shadow: true }
     }
 
     /// Clicks land where the tip is, so the tip must not drift as the cursor grows.
@@ -601,6 +620,30 @@ mod tests {
             let (left, top) = tip.fold((px, px), |m, p| (m.0.min(p.0), m.1.min(p.1)));
             let off = (left as f32 - o).abs().max((top as f32 - o).abs());
             assert!(off <= 1.0 + size, "tip is {off} px off at size {size}");
+        }
+    }
+
+    /// The small picture that becomes a Windows cursor has to hold everything the large window would.
+    #[test]
+    fn nothing_is_cut_off_by_the_reach() {
+        let mut artist = Artist::new();
+        for n in 0..SHAPES * 5 * 3 * 2 * 4 {
+            let (s, material, scale) = (n % SHAPES, n / SHAPES % 5, [0.5, 1.0, 2.3f32][n / SHAPES / 5 % 3]);
+            let (shadow, pull) = (n / SHAPES / 15 % 2 == 0, n / SHAPES / 30);
+            let mut g = Glide::new(0.0, 0.0);
+            g.blend = [Spring::default(); SHAPES];
+            g.blend[s].x = 1.0;
+            g.lean.x = [0.0, 18.0, -18.0, 9.0][pull];
+            g.stretch = [[0.0, 0.0], [0.42, 0.0], [-0.42, 0.0], [0.3, -0.42]][pull].map(Spring::at);
+            let look = Look { shadow, ..look(material, scale) };
+            let [x, y, x1, y1] = artist.reach(&g, &look);
+            let mut small = Pixmap::new((x1 - x) as u32, (y1 - y) as u32).unwrap();
+            artist.draw(&mut small.as_mut(), &g, (-x as f32, -y as f32), &look);
+            let (w, h) = (small.width(), small.height());
+            let seen = |x: u32, y: u32| small.pixel(x, y).unwrap().alpha() > 0;
+            let cut = (0..w).any(|x| seen(x, 0) || seen(x, h - 1)) || (0..h).any(|y| seen(0, y) || seen(w - 1, y));
+            assert!(!cut, "shape {s} material {material} scale {scale} shadow {shadow} pull {pull}: {w} x {h}");
+            assert!((0..w * h).any(|i| seen(i % w, i / w)), "shape {s} is empty");
         }
     }
 

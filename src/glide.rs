@@ -78,6 +78,8 @@ pub struct Input {
     pub scale: f64,
     /// Windows' "animation effects" setting is off: follow exactly.
     pub calm: bool,
+    /// No delay: be where the mouse is, but still stretch and lean with its speed.
+    pub exact: bool,
     /// Chosen cursor size, 1 = normal.
     pub size: f64,
     /// Over something dark.
@@ -165,6 +167,8 @@ impl Glide {
         for _ in 0..n {
             if i.calm || feel.hz.is_infinite() {
                 (self.x, self.y) = (Spring::at(i.x), Spring::at(i.y));
+            } else if i.exact {
+                (self.x, self.y) = (Spring { x: i.x, v: self.target_v.0 }, Spring { x: i.y, v: self.target_v.1 });
             } else {
                 self.x.step(i.x, self.target_v.0, w, z, lead, h);
                 self.y.step(i.y, self.target_v.1, w, z, lead, h);
@@ -247,7 +251,7 @@ mod tests {
     use super::*;
 
     fn input(x: f64) -> Input {
-        Input { x, y: 0.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, size: 1.0, dark: false }
+        Input { x, y: 0.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, exact: false, size: 1.0, dark: false }
     }
 
     /// A 400 px flick over 180 ms, then rest. Returns the furthest point reached.
@@ -338,6 +342,24 @@ mod tests {
         i.calm = true;
         g.step(&i, &feel(2, 0, true, 1.0), 0.016);
         assert_eq!(g.x.x, 500.0);
+    }
+
+    #[test]
+    fn without_delay_only_the_shape_is_springy() {
+        for hz in [30.0, 60.0, 165.0, 360.0] {
+            let (mut g, mut stretched) = (Glide::new(0.0, 0.0), 0.0f64);
+            for n in 0..(2.0 * hz) as usize {
+                // half a second of fast movement, a jump right across the screen, then rest
+                let t = n as f64 / hz;
+                let mut i = input(if t < 0.5 { (t * 3000.0).round() } else { -800.0 });
+                i.exact = true;
+                g.step(&i, &feel(0, 0, true, 1.0), 1.0 / hz);
+                assert_eq!((g.x.x, g.y.x), (i.x, i.y), "{hz} Hz");
+                stretched = stretched.max(g.stretch[0].x);
+            }
+            assert!(stretched > 0.1, "it still stretches at {hz} Hz: {stretched}");
+            assert!(g.at_rest(), "still moving at {hz} Hz");
+        }
     }
 
     #[test]

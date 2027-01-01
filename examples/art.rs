@@ -73,7 +73,7 @@ fn cursor(p: &mut Pixmap, shape: usize, material: usize, at: (f32, f32), scale: 
     g.blend[shape].x = 1.0;
     g.tone.x = 1.0;
     let b = behind(p);
-    Artist::new().draw(&mut p.as_mut(), &g, at, &Look { material, scale, time: 1.2, behind: Some(&b), corner: (0.0, 0.0) });
+    Artist::new().draw(&mut p.as_mut(), &g, at, &Look { material, scale, time: 1.2, behind: Some(&b), corner: (0.0, 0.0), shadow: true });
 }
 
 /// The app icon. Drawn large once, for tiny sizes and for the others, then scaled down.
@@ -219,7 +219,11 @@ fn film() {
             }
             let at = (at.0 - 60.0 * pull, at.1 + 30.0 * pull);
             let feel = feel(1, material, true, 1.0);
-            g.step(&Input { x: at.0, y: at.1, clicked, held, shape: look, scale: scale as f64, calm: false, size, dark }, &feel, dt);
+            g.step(
+                &Input { x: at.0, y: at.1, clicked, held, shape: look, scale: scale as f64, calm: false, exact: false, size, dark },
+                &feel,
+                dt,
+            );
             if clicked {
                 effects.click(at.0, at.1, now);
             }
@@ -244,7 +248,7 @@ fn film() {
             let scene = Scene { material, tone: g.tone.x as f32, u: scale, c, behind: Some(&b), corner: (0.0, 0.0) };
             effects.draw(&mut p.as_mut(), &scene, now);
             tag.draw(&mut p.as_mut(), &scene);
-            let look = Look { material, scale: c, time: now as f32, behind: Some(&b), corner: (0.0, 0.0) };
+            let look = Look { material, scale: c, time: now as f32, behind: Some(&b), corner: (0.0, 0.0), shadow: true };
             artist.draw(&mut p.as_mut(), &g, (g.x.x as f32, g.y.x as f32), &look);
             round(&mut p);
             frames.extend_from_slice(p.data());
@@ -330,7 +334,7 @@ fn main() {
             g.tone.x = tone;
             let down = if matches!(shape, ARROW | HAND) { -52.0 } else { 0.0 };
             let at = (side + 90.0 + i as f32 * 140.0 - if shape == ARROW { 30.0 } else { 0.0 }, 130.0 + down);
-            let look = Look { material: CONTRAST, scale: 3.6, time: 1.2, behind: None, corner: (0.0, 0.0) };
+            let look = Look { material: CONTRAST, scale: 3.6, time: 1.2, behind: None, corner: (0.0, 0.0), shadow: true };
             Artist::new().draw(&mut p.as_mut(), &g, at, &look);
         }
     }
@@ -341,10 +345,21 @@ fn main() {
     wallpaper(&mut p.as_mut(), Transform::from_row(1.0, 0.0, 0.0, 1.0, 0.0, -330.0));
     let b = behind(&p);
     let mut g = Glide::new(0.0, 0.0);
-    let far = Input { x: 300.0, y: -90.0, clicked: false, held: false, shape: ARROW, scale: 1.0, calm: false, size: 1.0, dark: true };
+    let far = Input {
+        x: 300.0,
+        y: -90.0,
+        clicked: false,
+        held: false,
+        shape: ARROW,
+        scale: 1.0,
+        calm: false,
+        exact: false,
+        size: 1.0,
+        dark: true,
+    };
     let smooth = feel(1, GLASS, true, 1.0);
     (0..5).for_each(|_| g.step(&far, &smooth, 0.016));
-    let look = Look { material: GLASS, scale: 3.2, time: 1.2, behind: Some(&b), corner: (0.0, 0.0) };
+    let look = Look { material: GLASS, scale: 3.2, time: 1.2, behind: Some(&b), corner: (0.0, 0.0), shadow: true };
     Artist::new().draw(&mut p.as_mut(), &g, (215.0, 135.0), &look);
     fx::dot(&mut p.as_mut(), 400.0, 78.0, 13.0);
     cursor(&mut p, TEXT, GLASS, (760.0, 120.0), 3.2);
