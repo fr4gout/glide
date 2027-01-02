@@ -5,7 +5,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tiny_skia::{Color, PixmapMut};
+use tiny_skia::PixmapMut;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Threading::*;
@@ -451,6 +451,7 @@ unsafe fn grab(canvas: &mut Canvas, (x, y, w, h): (i32, i32, i32, i32)) -> Behin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tiny_skia::Color;
     use windows_sys::Win32::UI::HiDpi::*;
 
     /// Needs a real screen: `cargo test --release -- --ignored recordings`. Shows a red square for a moment.
