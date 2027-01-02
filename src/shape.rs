@@ -531,6 +531,11 @@ impl Artist {
         self.windows.capture_system();
     }
 
+    /// True when drawing `shape` in `material` adapts to light vs dark pixels behind the cursor.
+    pub fn needs_tone(&self, material: usize, shape: usize) -> bool {
+        matches!(material, GLASS | INK | CONTRAST) || (material == WINDOWS && self.windows.needs_tone(shape))
+    }
+
     /// Captures an app- or browser-provided cursor handle for Windows mode.
     pub fn capture_foreign_cursor(&mut self, shape: usize, cursor: HCURSOR) {
         self.windows.capture_foreign(shape, cursor);

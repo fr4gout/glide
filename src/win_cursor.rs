@@ -153,6 +153,11 @@ impl WindowsCursors {
         self.slots[shape] = Some(cursor);
     }
 
+    /// True when the captured cursor for `shape` has a dark-background (XOR-inverted) variant.
+    pub fn needs_tone(&self, shape: usize) -> bool {
+        self.resolve(shape).is_some_and(|(_, c)| c.mips.iter().any(|m| m.frames.iter().any(|f| f.dark.is_some())))
+    }
+
     /// Resolves a Glide shape index to its captured Windows cursor (if captured).
     fn resolve(&self, shape: usize) -> Option<(usize, &CapturedCursor)> {
         let canonical = match shape {

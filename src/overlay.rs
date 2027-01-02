@@ -209,7 +209,10 @@ impl Eye {
     }
 
     pub fn close(&self) {
-        self.0.want.lock().unwrap().on = false;
+        let was_on = std::mem::replace(&mut self.0.want.lock().unwrap().on, false);
+        if was_on {
+            unsafe { SetEvent(self.0.asked as HANDLE) };
+        }
     }
 
     pub fn latest(&self) -> Arc<Behind> {
@@ -269,10 +272,20 @@ unsafe extern "system" fn seen(
 /// ponytail: its picture callback is marked as old by Microsoft. If it ever goes away we are back to
 /// hiding from recordings while the glass bends; Windows.Graphics.Capture would be the next thing to try.
 struct Lens {
+    host: HWND,
     hwnd: HWND,
     side: i32,
     /// The last picture, with its corner measured from the block it was cut from, and where that block was.
     last: (Behind, (i32, i32)),
+}
+
+impl Drop for Lens {
+    fn drop(&mut self) {
+        unsafe {
+            MagSetImageScalingCallback(self.hwnd, None);
+            DestroyWindow(self.host); // takes the child magnifier with it
+        }
+    }
 }
 
 /// Asked twice within one frame of the screen, the magnifier gives its last picture again, although that was of another
@@ -304,7 +317,7 @@ unsafe fn magnifier(mut ours: [HWND; 4], side: i32) -> Option<Lens> {
         if !ready {
             DestroyWindow(host); // takes the lens with it
         }
-        ready.then_some(Lens { hwnd: lens, side, last: Default::default() })
+        ready.then_some(Lens { host, hwnd: lens, side, last: Default::default() })
     }
 }
 
@@ -329,6 +342,10 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
         loop {
             let want = *s.want.lock().unwrap();
             if !want.on {
+                if !lenses.is_empty() {
+                    lenses.clear();
+                    s.clean.store(false, Relaxed);
+                }
                 rest(s.asked as HANDLE, INFINITE);
                 continue;
             }
@@ -337,6 +354,10 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
                 continue;
             };
             let shot = if want.bare {
+                if !lenses.is_empty() {
+                    lenses.clear();
+                    s.clean.store(false, Relaxed);
+                }
                 grab(&mut canvas, area)
             } else {
                 let clear = if Instant::now() >= retry { look_through(&mut lenses, ours, area) } else { None };
@@ -360,6 +381,8 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
             // at rest, look now and then, and more often while something moves behind the glass
             let pause = if want.moving {
                 want.pause
+            } else if want.bare {
+                500
             } else if same {
                 120
             } else {

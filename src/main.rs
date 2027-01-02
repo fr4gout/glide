@@ -133,7 +133,12 @@ impl MenuGlass {
         let moving = self.bend && worn.is_some() && self.moved.is_some_and(|t| t.elapsed().as_millis() < 300);
         let near = (60.0 * c) as i32;
         let around = |r: i32| (at.x - r, at.y - r, 2 * r, 2 * r);
-        eye.look_bare(around(near + 100), moving, 4); // some room for a mouse on the move
+        let needs_eye = self.bend || effects.active() || worn.is_some_and(|(shape, _)| artist.needs_tone(material, shape));
+        if needs_eye {
+            eye.look_bare(around(near + 100), moving, 4); // some room for a mouse on the move
+        } else {
+            eye.close();
+        }
         let serial = eye.serial();
         let behind = eye.latest();
         let fits = self.fits.filter(|f| worn.is_some_and(|w| w.1 == f.0)).map_or(c, |f| f.1);
@@ -773,10 +778,13 @@ unsafe fn run() {
                 _ => 60,
             };
             let area = (x0, y0, x1 - x0 + 16, y1 - y0 + 16);
+            let needs_tone = !held && (artist.needs_tone(material, shape) || tag.visible() || effects.active());
             if bend_wanted {
                 eye.look(area, moving, pause);
-            } else {
+            } else if needs_tone {
                 eye.look_bare(area, moving, pause);
+            } else {
+                eye.close();
             }
 
             // at rest and nothing new: no redraw, just sleep until the mouse moves. The timeout
