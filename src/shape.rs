@@ -302,26 +302,45 @@ pub const AROUND: [f32; 4] = [-26.0, -26.0, 42.0, 46.0];
 const BEVEL: f32 = 7.5;
 const THROW: f32 = 15.0;
 
-/// For a point inside the outline: the direction to the nearest edge, scaled by how strongly it bends. Just
-/// outside, the nearest edge lies the other way, so there it is turned around and runs on smoothly.
-fn bend(p: (f32, f32), edge: &[(f32, f32)], bevel: f32) -> (f32, f32) {
-    let (mut best, mut to, mut inside) = (f32::MAX, (0.0, 0.0), false);
+/// For every point of a grid, `q` apart from `corner` on: the direction to the nearest edge, scaled by how strongly it
+/// bends. Just outside the outline the nearest edge lies the other way, so there it is turned around and runs on smoothly.
+fn slopes(edge: &[(f32, f32)], corner: (f32, f32), q: usize, (wide, tall): (usize, usize), bevel: f32) -> Vec<(f32, f32)> {
+    // the nearest edge so far: how far squared, which way, and whether the point is inside. Beyond `bevel` nothing bends,
+    // so each piece of the outline only has to look at the points around it
+    let mut near = vec![(bevel * bevel, (0.0, 0.0), false); wide * tall];
+    let around = |a: f32, b: f32, from: f32, all: usize| {
+        let at = |v: f32| ((v - from) / q as f32).max(0.0) as usize;
+        at(a.min(b) - bevel)..(at(a.max(b) + bevel) + 2).min(all)
+    };
     let mut a = edge[edge.len() - 1];
     for &b in edge {
         let (ex, ey) = (b.0 - a.0, b.1 - a.1);
-        let u = (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / (ex * ex + ey * ey).max(1e-6)).clamp(0.0, 1.0);
-        let d = (a.0 + ex * u - p.0, a.1 + ey * u - p.1);
-        let q = d.0 * d.0 + d.1 * d.1;
-        if q < best {
-            (best, to) = (q, d);
+        for j in around(a.1, b.1, corner.1, tall) {
+            let y = corner.1 + (j * q) as f32;
+            let row = &mut near[j * wide..][..wide];
+            for i in around(a.0, b.0, corner.0, wide) {
+                let x = corner.0 + (i * q) as f32;
+                let u = (((x - a.0) * ex + (y - a.1) * ey) / (ex * ex + ey * ey).max(1e-6)).clamp(0.0, 1.0);
+                let to = (a.0 + ex * u - x, a.1 + ey * u - y);
+                let far = to.0 * to.0 + to.1 * to.1;
+                if far < row[i].0 {
+                    (row[i].0, row[i].1) = (far, to);
+                }
+            }
+            // a line to the right crosses the outline an odd number of times
+            if (a.1 > y) != (b.1 > y) {
+                let cross = a.0 + (y - a.1) / ey * ex;
+                row.iter_mut().enumerate().filter(|(i, _)| corner.0 + ((i * q) as f32) < cross).for_each(|(_, p)| p.2 = !p.2);
+            }
         }
-        // a line to the right crosses the outline an odd number of times
-        inside ^= (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / ey * ex;
         a = b;
     }
-    let d = best.sqrt();
-    let k = (1.0 - (d / bevel).min(1.0)).powi(2) / d.max(0.35) * if inside { 1.0 } else { -1.0 };
-    (to.0 * k, to.1 * k)
+    let bend = |(far, to, inside): (f32, (f32, f32), bool)| {
+        let d = far.sqrt();
+        let k = (1.0 - (d / bevel).min(1.0)).powi(2) / d.max(0.35) * if inside { 1.0 } else { -1.0 };
+        (to.0 * k, to.1 * k)
+    };
+    near.into_iter().map(bend).collect()
 }
 
 /// Real glass: every pixel shows what is behind it, pulled inward near the edge. Red, green and blue
@@ -396,8 +415,7 @@ fn surface(
     let q = (scale / 1.4).ceil().max(1.0) as usize;
     let (gw, gh) = ((x1 - x0) / q + 2, (y1 - y0) / q + 2);
     let mask = inside.data();
-    let mut grid: Vec<(f32, f32)> =
-        (0..gw * gh).map(|n| bend((left + (n % gw * q) as f32, top + (n / gw * q) as f32), edge, bevel)).collect();
+    let mut grid = slopes(edge, (left, top), q, (gw, gh), bevel);
     // narrow parts slope both ways at once, and the middle must not flip from one pixel to the next
     for _ in 0..4 {
         let old = grid.clone();
@@ -797,9 +815,52 @@ mod tests {
             let (side, f) = (u as i32, u.fract() * 60.0);
             [(f, 0.0), (60.0, f), (60.0 - f, 60.0), (0.0, 60.0 - f)][side as usize]
         });
-        assert_eq!(bend((30.0, 30.0), &square, BEVEL), (0.0, -0.0));
-        let near = bend((58.0, 30.0), &square, BEVEL);
+        let [middle, near] = slopes(&square, (30.0, 30.0), 28, (2, 1), BEVEL)[..] else { panic!() };
+        assert_eq!(middle, (0.0, 0.0));
         assert!(near.0 > 0.4 && near.1.abs() < 0.01, "{near:?}");
+    }
+
+    /// Each piece of the outline only looks at the points near it, but together they must find what all of them would.
+    #[test]
+    fn every_point_bends_by_the_nearest_edge_of_all() {
+        // the plain way: one point against the whole outline
+        fn bend(p: (f32, f32), edge: &[(f32, f32)], bevel: f32) -> (f32, f32) {
+            let (mut best, mut to, mut inside) = (f32::MAX, (0.0, 0.0), false);
+            let mut a = edge[edge.len() - 1];
+            for &b in edge {
+                let (ex, ey) = (b.0 - a.0, b.1 - a.1);
+                let u = (((p.0 - a.0) * ex + (p.1 - a.1) * ey) / (ex * ex + ey * ey).max(1e-6)).clamp(0.0, 1.0);
+                let d = (a.0 + ex * u - p.0, a.1 + ey * u - p.1);
+                let q = d.0 * d.0 + d.1 * d.1;
+                if q < best {
+                    (best, to) = (q, d);
+                }
+                // a line to the right crosses the outline an odd number of times
+                inside ^= (a.1 > p.1) != (b.1 > p.1) && p.0 < a.0 + (p.1 - a.1) / ey * ex;
+                a = b;
+            }
+            let d = best.sqrt();
+            let k = (1.0 - (d / bevel).min(1.0)).powi(2) / d.max(0.35) * if inside { 1.0 } else { -1.0 };
+            (to.0 * k, to.1 * k)
+        }
+        let artist = Artist::new();
+        for n in 0..SHAPES * 3 * 3 {
+            let (s, scale, pull) = (n % SHAPES, [0.5, 1.0, 2.3f32][n / SHAPES % 3], n / SHAPES / 3);
+            let mut g = Glide::new(0.0, 0.0);
+            g.wear(s);
+            g.lean.x = [0.0, 18.0, -9.0][pull];
+            g.stretch = [[0.0, 0.0], [0.42, 0.0], [0.3, -0.42]][pull].map(Spring::at);
+            let edge = artist.edge(&g, (30.3 * scale, 31.7 * scale), scale);
+            // from well outside the outline to well inside it, and only a part of it
+            for (corner, q, (wide, tall)) in [((-3.0, 1.5), 2, (45, 40)), ((20.25, 30.0), 1, (17, 23))] {
+                for bevel in [BEVEL * scale, 9.0 * scale] {
+                    for (i, got) in slopes(&edge, corner, q, (wide, tall), bevel).into_iter().enumerate() {
+                        let p = (corner.0 + (i % wide * q) as f32, corner.1 + (i / wide * q) as f32);
+                        assert_eq!(got, bend(p, &edge, bevel), "shape {s} scale {scale} pull {pull} at {p:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]
