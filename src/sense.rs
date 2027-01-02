@@ -95,20 +95,28 @@ pub struct Kept {
     drop_at: Option<f64>,
     /// When the last key was pressed, and where the cursor was.
     typed: Option<(f64, (i32, i32))>,
+    hid: bool,
 }
 
 impl Kept {
+    /// Typing hid the app's cursor and the mouse has not moved since. The app may show and hide it with every letter, so
+    /// it is not one to draw on, even while it shows.
+    pub fn hid(&self) -> bool {
+        self.hid
+    }
+
     /// `held` while a mouse button is down.
     pub fn step(&mut self, shape: Option<usize>, gone: bool, hands: &Hands, at: (i32, i32), held: bool, now: f64) -> Option<usize> {
         if hands.keys() && hands.tick.wrapping_sub(hands.input) < 400 {
             (self.typed, self.mouse, self.drop_at) = (Some((now, at)), hands.mouse, None);
         }
+        // typing shakes the desk, and a mouse that only trembles is not in use
+        let typed = self.typed.filter(|(_, (x, y))| !held && (at.0 - x).abs() + (at.1 - y).abs() <= 3);
         if !gone {
-            *self = Kept { was: shape, typed: self.typed, ..Kept::default() };
+            *self = Kept { was: shape, typed: self.typed, hid: self.hid && typed.is_some(), ..Kept::default() };
             return shape;
         }
-        // typing shakes the desk, and a mouse that only trembles is not in use
-        let typing = self.typed.is_some_and(|(t, (x, y))| now - t < 1.5 && !held && (at.0 - x).abs() + (at.1 - y).abs() <= 3);
+        let typing = typed.is_some_and(|(t, _)| now - t < 1.5);
         if let Some(was) = self.was.take()
             && typing
         {
@@ -119,6 +127,7 @@ impl Kept {
         if held || moving && now > *self.drop_at.get_or_insert(now + 0.2) {
             self.shape = None;
         }
+        self.hid = self.shape.is_some();
         self.shape
     }
 }
@@ -808,6 +817,29 @@ mod tests {
         assert_eq!(k.step(None, true, &h(15950, 15950), far, false, 9.4), None); // and it stays hidden
         assert_eq!(k.step(Some(1), false, &h(15990, 15990), far, false, 9.5), Some(1));
         assert_eq!(k.step(None, true, &h(15999, 15995), far, false, 9.6), None); // hidden while the mouse is in use
+    }
+
+    /// With No delay we draw on the Windows cursor itself, which shows nothing while the app hides it.
+    #[test]
+    fn a_cursor_hidden_by_typing_is_not_drawn_on_until_the_mouse_moves() {
+        let mut k = Kept::default();
+        let h = |input, mouse| Hands { input, mouse, tick: input + 20, deaf: false };
+        let (at, shaken, far) = ((50, 50), (51, 50), (90, 50));
+        k.step(Some(2), false, &h(8000, 8000), at, false, 0.0);
+        assert!(!k.hid());
+        k.step(Some(2), false, &h(9000, 8000), at, false, 1.0);
+        assert!(!k.hid(), "a key, but the app does not hide its cursor");
+        k.step(None, true, &h(9000, 8000), at, false, 1.1);
+        assert!(k.hid());
+        k.step(Some(2), false, &h(9100, 8000), shaken, false, 1.2);
+        assert!(k.hid(), "shown between two letters");
+        k.step(Some(2), false, &Hands { tick: 15000, ..h(9100, 8000) }, shaken, false, 7.0);
+        assert!(k.hid(), "a long pause");
+        k.step(Some(2), false, &h(15100, 15100), far, false, 7.1);
+        assert!(!k.hid(), "the mouse moves");
+        // a game hides it while the mouse is in use
+        k.step(None, true, &h(15200, 15190), far, false, 7.2);
+        assert!(!k.hid());
     }
 
     /// The app shows its cursor after a letter and hides it with the next, while the mouse trembles on the desk.
