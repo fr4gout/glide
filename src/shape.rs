@@ -245,7 +245,7 @@ pub fn solid(c: Color) -> Paint<'static> {
 }
 
 /// What is on the screen behind the cursor, as 0xRRGGBB pixels.
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Behind {
     pub x: i32,
     pub y: i32,
@@ -297,6 +297,8 @@ const BESIDE: [(f32, f32); 3] = [(-26.0, -26.0), (28.0, -26.0), (-26.0, 32.0)];
 const SPOT: f32 = 14.0;
 /// All of them together, from the tip: left, top, right, bottom.
 pub const AROUND: [f32; 4] = [-26.0, -26.0, 42.0, 46.0];
+/// The same for a cursor at rest, with all of the screen that shows on its glass.
+pub const REACH: [f32; 4] = [-20.0, -20.0, 40.0, 45.0];
 
 /// How wide the bending edge of the glass is, and how far it throws the picture, in design pixels.
 const BEVEL: f32 = 7.5;
@@ -786,6 +788,28 @@ mod tests {
             let cut = (0..w).any(|x| seen(x, 0) || seen(x, h - 1)) || (0..h).any(|y| seen(0, y) || seen(w - 1, y));
             assert!(!cut, "shape {s} material {material} scale {scale} shadow {shadow} pull {pull}: {w} x {h}");
             assert!((0..w * h).any(|i| seen(i % w, i / w)), "shape {s} is empty");
+        }
+    }
+
+    /// A cursor at rest is only drawn again when something changes within REACH, so its glass may show nothing else.
+    #[test]
+    fn glass_at_rest_shows_nothing_from_beyond_its_reach() {
+        let mut artist = Artist::new();
+        for (s, size) in (0..SHAPES).flat_map(|s| [1.0, 1.9f32].map(|size| (s, size))) {
+            let mut g = Glide::new(0.0, 0.0);
+            g.wear(s);
+            let n = 240;
+            let mut draw = |beyond: u32| {
+                let within = |v: i32, i: usize| (REACH[i] * size..REACH[i + 2] * size).contains(&((v - n / 2) as f32));
+                let px = (0..n * n).map(|i| if within(i % n, 0) && within(i / n, 1) { 0x808080 } else { beyond }).collect();
+                let behind = Behind { x: 0, y: 0, w: n, h: n, px };
+                let mut p = Pixmap::new(n as u32, n as u32).unwrap();
+                // as large as it gets when it breathes
+                let look = Look { behind: Some(&behind), ..look(GLASS, size * 1.04) };
+                artist.draw(&mut p.as_mut(), &g, (n as f32 / 2.0, n as f32 / 2.0), &look);
+                p
+            };
+            assert!(draw(0) == draw(0xFFFFFF), "shape {s} at {size}");
         }
     }
 
