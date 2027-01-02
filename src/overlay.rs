@@ -133,6 +133,8 @@ struct Want {
     bare: bool,
     pause: u32,
     area: (i32, i32, i32, i32),
+    /// The part of the area that shows at this moment. The rest is only there for a mouse on the move.
+    under: (i32, i32, i32, i32),
 }
 
 struct Shared {
@@ -144,7 +146,7 @@ struct Shared {
     clean: AtomicBool,
     /// The magnifier was asked and has never given a real picture on this computer.
     blind: AtomicBool,
-    /// Goes up whenever the picture is a different one.
+    /// Goes up whenever what lies under the cursor is different.
     serial: AtomicU32,
 }
 
@@ -178,13 +180,14 @@ impl Eye {
         Eye(shared)
     }
 
-    pub fn look(&self, area: (i32, i32, i32, i32), moving: bool, pause: u32) {
-        self.ask(Want { on: true, moving, bare: false, pause, area });
+    /// `under` is the part of the area that shows at this moment: a still cursor only hears of changes in there.
+    pub fn look(&self, area: (i32, i32, i32, i32), under: (i32, i32, i32, i32), moving: bool, pause: u32) {
+        self.ask(Want { on: true, moving, bare: false, pause, area, under });
     }
 
     /// Without the magnifier, and so without its memory. Sees our own windows too, and Windows' own menus.
-    pub fn look_bare(&self, area: (i32, i32, i32, i32), moving: bool, pause: u32) {
-        self.ask(Want { on: true, moving, bare: true, pause, area });
+    pub fn look_bare(&self, area: (i32, i32, i32, i32), under: (i32, i32, i32, i32), moving: bool, pause: u32) {
+        self.ask(Want { on: true, moving, bare: true, pause, area, under });
     }
 
     fn ask(&self, want: Want) {
@@ -318,7 +321,7 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
     unsafe {
         let mut lenses = vec![]; // none before glass has to bend something: the first one takes over 10 MB
         let mut canvas = Canvas::new();
-        let mut last = Arc::new(Behind::default());
+        let (mut last, mut under, mut missed) = (Arc::new(Behind::default()), Default::default(), false);
         let mut retry = Instant::now();
         let mut trusted = false;
         loop {
@@ -343,10 +346,11 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
                 s.blind.store(!trusted, Relaxed);
                 clear.unwrap_or_else(|| grab(&mut canvas, area))
             };
-            let same = (shot.x, shot.y, shot.w, shot.h) == (last.x, last.y, last.w, last.h) && shot.px == last.px;
+            let same;
+            (same, missed) = no_news(&shot, &last, want.under, want.under != under, missed);
+            (last, under) = (Arc::new(shot), want.under);
+            *s.shot.lock().unwrap() = last.clone();
             if !same {
-                last = Arc::new(shot);
-                *s.shot.lock().unwrap() = last.clone();
                 s.serial.fetch_add(1, Relaxed);
                 if !want.moving {
                     PostMessageW(ours[3], WM_NULL, 0, 0); // something changed under a still cursor
@@ -379,6 +383,25 @@ unsafe fn on_desktop((x, y, w, h): (i32, i32, i32, i32)) -> Option<(i32, i32, i3
 pub fn covers(shot: &Behind, area: (i32, i32, i32, i32)) -> bool {
     unsafe { on_desktop(area) }
         .is_some_and(|(x, y, w, h)| shot.x <= x && shot.y <= y && shot.x + shot.w >= x + w && shot.y + shot.h >= y + h)
+}
+
+/// Whether a still cursor can stay as it is drawn. What changed beside it is `missed` then, and told once it has `moved`:
+/// it may have been drawn at its new place from a picture that was just being replaced.
+fn no_news(shot: &Behind, last: &Behind, under: (i32, i32, i32, i32), moved: bool, missed: bool) -> (bool, bool) {
+    let same = alike(shot, last, under) && !(moved && missed);
+    (same, same && (missed || shot != last))
+}
+
+/// Whether two pictures show the same in a part of the screen.
+fn alike(a: &Behind, b: &Behind, (x, y, w, h): (i32, i32, i32, i32)) -> bool {
+    // the piece of it that a picture has: left, top, right, bottom
+    let piece = |s: &Behind| (x.max(s.x), y.max(s.y), (x + w).min(s.x + s.w), (y + h).min(s.y + s.h));
+    let (x0, y0, x1, y1) = piece(a);
+    let row = |s: &Behind, line: i32| {
+        let from = ((line - s.y) * s.w + x0 - s.x) as usize;
+        from..from + (x1 - x0) as usize
+    };
+    piece(a) == piece(b) && (x1 <= x0 || (y0..y1).all(|n| a.px[row(a, n)] == b.px[row(b, n)]))
 }
 
 /// Some graphics drivers only ever give the magnifier black pictures. So black means nothing until
@@ -463,6 +486,7 @@ mod tests {
             wider_than_the_screen_is_safe(&eye);
             a_new_area_is_read_at_once(&eye);
             every_picture_is_of_the_place_it_names(&eye);
+            a_change_beside_the_cursor_is_kept_but_wakes_nobody(&eye);
             assert_ne!(MagShowSystemCursor(0), 0);
             assert_ne!(MagShowSystemCursor(1), 0);
             let (x, y, n) = (300, 300, 200);
@@ -471,7 +495,8 @@ mod tests {
             let red = |b: &Behind| b.px.iter().filter(|p| **p == 0xFF0000).count();
             let start = Instant::now();
             while start.elapsed() < Duration::from_secs(2) {
-                eye.look((x - 50, y - 50, n + 100, n + 100), true, 4);
+                let all = (x - 50, y - 50, n + 100, n + 100);
+                eye.look(all, all, true, 4);
                 std::thread::sleep(Duration::from_millis(5));
             }
             let glass = eye.latest();
@@ -501,7 +526,7 @@ mod tests {
         let widths = (1000..wide).step_by(200);
         let too_wide = widths.clone().any(|w| (w + 255) / 256 * 256 > most());
         for w in widths {
-            eye.look((left, 100, w, 200), true, 4);
+            eye.look((left, 100, w, 200), (left, 100, w, 200), true, 4);
             // each one has to be read before the next, or the dangerous sizes could be skipped
             let start = Instant::now();
             while eye.latest().w != w && start.elapsed() < Duration::from_secs(2) {
@@ -513,7 +538,7 @@ mod tests {
             assert!(!eye.clean(), "areas the magnifier cannot take are read the slower way");
         }
         // back to a normal area, which the magnifier takes again after its pause
-        eye.look((left + 100, 100, 200, 200), true, 4);
+        eye.look((left + 100, 100, 200, 200), (left + 100, 100, 200, 200), true, 4);
         let start = Instant::now();
         while !eye.clean() && start.elapsed() < Duration::from_secs(5) {
             std::thread::sleep(Duration::from_millis(10));
@@ -529,7 +554,7 @@ mod tests {
                 // long enough for it to have read the last one and gone to sleep
                 std::thread::sleep(Duration::from_millis(40));
                 let start = Instant::now();
-                eye.look((x, 200, 200, 200), true, 59);
+                eye.look((x, 200, 200, 200), (x, 200, 200, 200), true, 59);
                 while eye.latest().x != x && start.elapsed() < Duration::from_secs(1) {
                     std::thread::sleep(Duration::from_millis(1));
                 }
@@ -560,7 +585,7 @@ mod tests {
         // at the pace of a screen with 144 Hz, from a slow cursor to a fast one
         for (n, speed) in (0..600).map(|n| (n, [1.5f32, 4.0, 16.0][n as usize / 200])) {
             let x = 100 + ((n % 200) as f32 * speed % 1000.0) as i32 / 16 * 16;
-            eye.look((x, 96, 208, 208), true, 16);
+            eye.look((x, 96, 208, 208), (x, 96, 208, 208), true, 16);
             std::thread::sleep(Duration::from_millis(7));
             if std::mem::replace(&mut serial, eye.serial()) != serial {
                 let shot = eye.latest();
@@ -572,6 +597,27 @@ mod tests {
         unsafe { paper.hide() };
         println!("{wrong} of {seen} pictures were of another place");
         assert!(seen > 50 && wrong * 100 <= seen, "the glass would jump");
+    }
+
+    /// A video beside a still cursor is no reason to draw it again, but the picture has to be there when the mouse moves on.
+    fn a_change_beside_the_cursor_is_kept_but_wakes_nobody(eye: &Eye) {
+        // one sheet beside the cursor and one under it, each in a grey of its own
+        let mut sheets = [0; 2].map(|_| unsafe { Overlay::new(w!("Static"), null(), null_mut()) });
+        let mut told = |greys: [u8; 2]| {
+            let serial = eye.serial();
+            for (n, v) in greys.into_iter().enumerate() {
+                unsafe { sheets[n].paint(200 + 100 * n as i32, 200, 100, 200, |p| p.fill(Color::from_rgba8(v, v, v, 255))) };
+            }
+            eye.look((200, 200, 200, 200), (300, 200, 100, 200), false, 16);
+            std::thread::sleep(Duration::from_millis(400));
+            let shot = eye.latest();
+            assert_eq!([shot.px[0], shot.px[199]].map(|p| p as u8), greys, "the picture is an old one");
+            eye.serial() != serial
+        };
+        told([0, 0]);
+        assert!(!told([90, 0]) && !told([180, 0]), "a change beside the cursor");
+        assert!(told([180, 90]), "a change under it");
+        sheets.iter_mut().for_each(|s| unsafe { s.hide() });
     }
 
     #[test]
@@ -587,6 +633,44 @@ mod tests {
         let even = || Behind { x: 0, y: 0, w: 9, h: 9, px: vec![5; 81] };
         assert!(!is_old(&even(), &even()));
         assert!(!is_old(&even(), &Behind::default()));
+    }
+
+    /// A video beside a still cursor must not keep it busy, and one under it must.
+    #[test]
+    fn only_a_change_in_its_part_makes_two_pictures_differ() {
+        // 30 by 20 pixels of the screen from x, y on, one of them lit
+        let of = |x: i32, y: i32, lit: (i32, i32)| {
+            let px = (0..600).map(|i| ((x + i % 30, y + i / 30) == lit) as u32).collect();
+            Behind { x, y, w: 30, h: 20, px }
+        };
+        let (part, dark) = ((10, 5, 8, 6), (-1, -1));
+        for beside in [(0, 0), (9, 5), (18, 10), (10, 4), (17, 11), (29, 19)] {
+            assert!(alike(&of(0, 0, beside), &of(0, 0, dark), part), "{beside:?}");
+        }
+        for under in [(10, 5), (17, 5), (10, 10), (17, 10)] {
+            assert!(!alike(&of(0, 0, under), &of(0, 0, dark), part), "{under:?}");
+            assert!(alike(&of(4, 2, under), &of(0, 0, under), part), "{under:?} in pictures of two places");
+        }
+        assert!(!alike(&of(12, 0, dark), &of(0, 0, dark), part), "one of them has only some of it");
+        assert!(alike(&of(12, 0, dark), &of(12, 2, dark), part), "both have the same piece of it, as beside the screen's edge");
+        assert!(!alike(&of(12, 0, (12, 5)), &of(12, 2, dark), part));
+        assert!(!alike(&Behind::default(), &of(0, 0, dark), part));
+        assert!(alike(&Behind::default(), &Behind::default(), part));
+    }
+
+    /// Moving over a still screen is no news. But what changed beside the cursor is, as soon as it moves.
+    #[test]
+    fn what_changed_beside_the_cursor_is_told_once_it_moves() {
+        let of = |x: i32, lit: i32| Behind { x, y: 0, w: 30, h: 1, px: (x..x + 30).map(|i| (i == lit) as u32).collect() };
+        let (still, video, part) = (of(0, 25), of(0, 26), (5, 0, 5, 1));
+        assert_eq!(no_news(&still, &still, part, true, false), (true, false), "nothing changed");
+        assert_eq!(no_news(&video, &still, part, false, false), (true, true), "a change beside it");
+        assert_eq!(no_news(&video, &video, part, false, true), (true, true), "it has not moved yet");
+        assert_eq!(no_news(&video, &video, part, true, true), (false, false), "now it has");
+        assert_eq!(no_news(&of(0, 7), &still, part, false, true), (false, false), "a change under it");
+        // pictures of two places: what the older one did not have is a change too
+        assert_eq!(no_news(&of(3, 25), &still, part, false, false), (true, true), "both have all of it");
+        assert_eq!(no_news(&still, &of(6, 25), part, false, false), (false, false), "the older one had only some of it");
     }
 
     #[test]
@@ -612,7 +696,8 @@ mod tests {
         while start.elapsed() < Duration::from_secs(20) {
             n = n.wrapping_mul(1664525).wrapping_add(1013904223);
             let r = |shift: u32, most: i32| (n >> shift & 0xFFF) as i32 * most / 4096;
-            eye.look((r(4, 2100) - 100, r(12, 1200) - 80, 60 + r(8, 900), 60 + r(16, 900)), true, 4);
+            let area = (r(4, 2100) - 100, r(12, 1200) - 80, 60 + r(8, 900), 60 + r(16, 900));
+            eye.look(area, area, true, 4);
             std::thread::sleep(Duration::from_millis(7));
             missed += (start.elapsed().as_secs() > 0 && !eye.clean()) as u32;
         }

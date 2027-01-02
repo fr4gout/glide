@@ -127,7 +127,7 @@ impl MenuGlass {
         let moving = self.bend && worn.is_some() && self.moved.is_some_and(|t| t.elapsed().as_millis() < 300);
         let near = (60.0 * c) as i32;
         let around = |r: i32| (at.x - r, at.y - r, 2 * r, 2 * r);
-        eye.look_bare(around(near + 100), moving, 4); // some room for a mouse on the move
+        eye.look_bare(around(near + 100), around(near), moving, 4); // some room for a mouse on the move
         let serial = eye.serial();
         let behind = eye.latest();
         let fits = self.fits.filter(|f| worn.is_some_and(|w| w.1 == f.0)).map_or(c, |f| f.1);
@@ -702,23 +702,26 @@ unsafe fn run() {
             let (x1, y1) = ((g.x.x as f32).max(at.x as f32), (g.y.x as f32).max(at.y as f32));
             let ahead = (g.speed.min(7000.0) * 0.03) as f32 * scale + 24.0 * scale;
             // what the glass needs right now, without the part that is only for what comes next;
-            // without bent glass only the patch that says light or dark is wanted, with room for a mouse on the move
-            let (mut area, mut near) = if bend {
+            // without bent glass only the patch that says light or dark is wanted, with room for a mouse on the move.
+            // The last one is what shows now, without any room: only a change in there makes a still cursor draw again
+            let (mut area, mut near, mut under) = if bend {
                 let (gx, gy, edge) = (g.x.x as f32, g.y.x as f32, 24.0 * scale);
+                let [l, t, r, b] = REACH.map(|v| v * c);
                 (
-                    [x - 20.0 * c - ahead, y - 20.0 * c - ahead, x1 + 40.0 * c + ahead, y1 + 45.0 * c + ahead],
-                    [gx - 20.0 * c - edge, gy - 20.0 * c - edge, gx + 40.0 * c + edge, gy + 45.0 * c + edge],
+                    [x + l - ahead, y + t - ahead, x1 + r + ahead, y1 + b + ahead],
+                    [gx + l - edge, gy + t - edge, gx + r + edge, gy + b + edge],
+                    [gx + l, gy + t, gx + r, gy + b],
                 )
             } else {
                 let room = 40.0 * scale;
                 let (gx, gy) = (g.x.x as f32, g.y.x as f32);
                 let small = [gx + beside[0] - room, gy + beside[1] - room, gx + beside[2] + room, gy + beside[3] + room];
-                (small, small)
+                (small, small, [gx + beside[0], gy + beside[1], gx + beside[2], gy + beside[3]])
             };
             if bend && let Some(r) = tag.bounds(scale, c) {
                 let with = |a: [f32; 4], (x, y): (f32, f32)| [a[0].min(x), a[1].min(y), a[2].max(x + r.w), a[3].max(y + r.h)];
                 let late = tag.behind(g.x.x, g.y.x);
-                (area, near) = (with(area, (r.x, r.y)), with(near, (r.x + late.0, r.y + late.1)));
+                (area, near, under) = (with(area, (r.x, r.y)), with(near, (r.x + late.0, r.y + late.1)), with(under, (r.x, r.y)));
             }
             // drops are glass too. What lies too far away for the magnifier is cut off below
             if bend
@@ -740,10 +743,12 @@ unsafe fn run() {
                 _ => 60,
             };
             let area = (x0, y0, x1 - x0 + 16, y1 - y0 + 16);
+            let [x0, y0, x1, y1] = under.map(|v| v.floor() as i32);
+            let under = (x0, y0, x1 - x0 + 1, y1 - y0 + 1);
             if bend_wanted {
-                eye.look(area, moving, pause);
+                eye.look(area, under, moving, pause);
             } else {
-                eye.look_bare(area, moving, pause);
+                eye.look_bare(area, under, moving, pause);
             }
 
             // at rest and nothing new: no redraw, just sleep until the mouse moves. The timeout
