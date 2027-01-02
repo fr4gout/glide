@@ -2,6 +2,7 @@
 //! almost a whole refresh until it is seen. This waits first, and reads it just in time for the next one.
 
 use std::ptr::{null, null_mut};
+use std::time::Instant;
 use windows_sys::Win32::Foundation::HANDLE;
 use windows_sys::Win32::Graphics::Dwm::*;
 use windows_sys::Win32::System::Performance::*;
@@ -15,6 +16,10 @@ pub struct Pace {
     /// How long the slowest of the recent frames took to draw, in seconds.
     work: f64,
     ticks: f64,
+    /// Refresh period of the monitor under the cursor, when known (0 when unknown).
+    monitor_period: f64,
+    /// When the last frame was handed to DWM.
+    last_show: Option<Instant>,
     /// The last frame was shown just now, so the next one is not due yet.
     flowing: bool,
 }
@@ -27,7 +32,12 @@ impl Pace {
             QueryPerformanceFrequency(&mut ticks);
             CreateWaitableTimerExW(null(), null(), CREATE_WAITABLE_TIMER_HIGH_RESOLUTION, TIMER_ALL_ACCESS)
         };
-        Pace { timer, work: 0.002, ticks: ticks as f64, flowing: false }
+        Pace { timer, work: 0.002, ticks: ticks as f64, monitor_period: 0.0, last_show: None, flowing: false }
+    }
+
+    /// Updates the refresh rate of the monitor the cursor is on (0 when unknown).
+    pub fn set_refresh_hz(&mut self, hz: f64) {
+        self.monitor_period = if hz > 1.0 && hz.is_finite() { 1.0 / hz } else { 0.0 };
     }
 
     /// Lets Windows show what was just drawn, which took `work` seconds.
@@ -35,6 +45,7 @@ impl Pace {
         self.work = slowest(self.work, work);
         unsafe {
             if DwmFlush() == 0 {
+                self.last_show = Some(Instant::now());
                 self.flowing = true;
             } else {
                 Sleep(8);
@@ -54,8 +65,15 @@ impl Pace {
             if DwmGetCompositionTimingInfo(null_mut(), &mut t) != 0 || QueryPerformanceCounter(&mut now) == 0 {
                 return;
             }
-            let since = (now - t.qpcVBlank as i64) as f64 / self.ticks;
-            let Some(pause) = pause(since, t.qpcRefreshPeriod as f64 / self.ticks, self.work) else { return };
+            let dwm_period = t.qpcRefreshPeriod as f64 / self.ticks;
+            let pause = if self.monitor_period > dwm_period * 1.25 {
+                let since_show = self.last_show.map_or(0.0, |s| s.elapsed().as_secs_f64());
+                monitor_pause(since_show, self.monitor_period, self.work)
+            } else {
+                let since = (now - t.qpcVBlank as i64) as f64 / self.ticks;
+                pause(since, dwm_period, self.work)
+            };
+            let Some(pause) = pause else { return };
             // negative: from now on, in steps of 100 ns
             let due = -(pause * 1e7) as i64;
             if SetWaitableTimer(self.timer, &due, 0, None, null(), 0) != 0 {
@@ -68,6 +86,15 @@ impl Pace {
 /// One slow frame is remembered for a while, so that the next one like it is not late.
 fn slowest(before: f64, now: f64) -> f64 {
     now.max(before * 0.985).min(0.05)
+}
+
+/// Wait time on a slower secondary monitor while DWM runs at a higher rate (e.g. 75 Hz beside 300 Hz).
+fn monitor_pause(since_show: f64, period: f64, work: f64) -> Option<f64> {
+    if !(0.001..0.1).contains(&period) {
+        return None;
+    }
+    let spare = SPARE.min(period * 0.4);
+    Some(period - since_show.max(0.0) - work - spare).filter(|p| *p > 0.0003)
 }
 
 /// How long to wait, `since` seconds after a refresh (or before one, when negative). None when there is no time to.
@@ -87,7 +114,7 @@ mod tests {
 
     #[test]
     fn drawing_starts_as_late_as_it_can_and_never_too_late() {
-        for hz in [30.0, 60.0, 144.0, 165.0, 360.0] {
+        for hz in [30.0, 60.0, 144.0, 165.0, 300.0, 360.0] {
             let period = 1.0 / hz;
             for work in [0.0002, 0.001, 0.004, 0.02] {
                 // Windows sometimes names a refresh that is long over or still to come
@@ -103,6 +130,15 @@ mod tests {
         }
         assert_eq!(pause(0.0, 0.0, 0.001), None, "no refresh rate known");
         assert_eq!(pause(0.0, f64::NAN, 0.001), None);
+    }
+
+    #[test]
+    fn slower_monitor_paces_at_its_own_refresh_rate() {
+        let period = 1.0 / 75.0;
+        let wait = monitor_pause(0.001, period, 0.001).unwrap();
+        assert!((wait - (period - 0.001 - 0.001 - SPARE)).abs() < 1e-9);
+        assert_eq!(monitor_pause(period, period, 0.001), None);
+        assert_eq!(monitor_pause(0.0, 0.0, 0.001), None);
     }
 
     #[test]

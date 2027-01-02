@@ -2,7 +2,7 @@
 //! All of it takes its look from the chosen material. Positions are in screen pixels.
 
 use crate::glide::{Spring, substeps};
-use crate::shape::{Behind, CLAY, CONTRAST, CUSTOM, GLASS, INK, METAL, glass, gradient, mix, rgba, shades, solid};
+use crate::shape::{Behind, CLAY, CONTRAST, CUSTOM, GLASS, INK, METAL, WINDOWS, glass, gradient, mix, rgba, shades, solid};
 use crate::text::Font;
 use std::f32::consts::TAU;
 use tiny_skia::*;
@@ -91,6 +91,18 @@ fn skin(material: usize, tint: u32, t: f32) -> Skin {
                 wave: 0.5,
             }
         }
+        WINDOWS => Skin {
+            accent: pick(0xFFFFFF, 0x1A1D23),
+            badge: if dark { vec![hex(0x2B303A, 0.94), hex(0x1F232B, 0.94)] } else { vec![hex(0xFFFFFF, 0.95), hex(0xF3F5F8, 0.95)] },
+            text: pick(0xF4F6F9, 0x15181E),
+            mic: pick(0xFF7B8E, 0xB81D3A),
+            orb: if dark { two(0x2B303A, 0x1E222A) } else { two(0xFFFFFF, 0xECEFF4) },
+            liquid: two(0x4CC2FF, 0x0078D4),
+            digits: [pick(0xF4F6F9, 0x15181E), hex(0xFFFFFF, 1.0)],
+            rim: if dark { hex(0xFFFFFF, 0.35) } else { hex(0x15181E, 0.25) },
+            shine: 0.35,
+            wave: 0.8,
+        },
         CONTRAST => Skin {
             accent: pick(0xFFFFFF, 0x000000),
             badge: vec![pick(0xFFFFFF, 0x000000)],
@@ -160,6 +172,7 @@ fn droplet(out: &mut PixmapMut, k: &Skin, s: &Scene, (x, y): (f32, f32), v: (f32
     let [top, bottom, rim] = match s.material {
         METAL => [k.badge[0], k.badge[2], k.rim],
         CUSTOM => [k.liquid[0], shades(s.tint).body, shades(s.tint).line],
+        WINDOWS => [hex(0xFFFFFF, 1.0), hex(0xDCE6F2, 1.0), hex(0x1A1D23, 0.85)],
         CONTRAST => [k.badge[0], k.badge[0], k.text],
         INK => [k.accent, k.accent, k.badge[1]],
         _ => [k.liquid[0], k.liquid[1], hex(0xA8453F, 1.0)],
@@ -570,7 +583,7 @@ impl Tag {
     fn badge(&self, out: &mut PixmapMut, k: &Skin, s: &Scene, from: (f32, f32), d: (f32, f32, f32), pill: (f32, f32)) {
         let (p, u) = (self.pop.x.max(0.0) as f32, s.u);
         pour(out, (from.0, from.1, 7.0 * (1.0 - p) * u), (d.0, d.1, d.2 * 0.9), 8.0 * (1.0 - p / 0.66) * u, k.badge[0], u);
-        let rim_width = [1.0, 1.0, 0.0, 1.5, 1.5, 0.0][s.material];
+        let rim_width = [1.0, 1.0, 0.0, 1.5, 1.5, 1.0, 0.0][s.material];
         let Some(inside) =
             body(out, &Body { x: pill.0, y: d.1, w: pill.1, r: d.2, upright: false, colors: &k.badge, rim: k.rim, rim_width }, s)
         else {
@@ -780,7 +793,7 @@ impl Effects {
         }
         let (x, y) = (self.scroll.x as f32 - s.corner.0, self.scroll.y as f32 - s.corner.1);
         let (r, tall) = (5.5 * u * show, 30.0 * u * show);
-        let rim_width = [0.9, 0.9, 0.0, 1.2, 1.2, 0.0][s.material];
+        let rim_width = [0.9, 0.9, 0.0, 1.2, 1.2, 0.9, 0.0][s.material];
         let tube = Body { x: y - tall / 2.0, y: x, w: tall, r, upright: true, colors: &k.badge, rim: k.rim, rim_width };
         let Some(inside) = body(out, &tube, s) else { return };
         let bead = self.scroll.bead;
@@ -788,7 +801,7 @@ impl Effects {
         let long = 3.2 * u * show * (1.0 + (bead.v.abs() as f32 * 0.07).min(0.9));
         let at = y + bead.x.clamp(-1.1, 1.1) as f32 * (tall / 2.0 - 5.5 * u * show);
         let wide = 3.2 * u * show;
-        let color = if matches!(s.material, GLASS | CLAY | CUSTOM) { k.liquid[1] } else { k.text };
+        let color = if matches!(s.material, GLASS | CLAY | CUSTOM | WINDOWS) { k.liquid[1] } else { k.text };
         let oval = tiny_skia::Rect::from_xywh(x - wide, at - long, wide * 2.0, long * 2.0).and_then(PathBuilder::from_oval);
         fill(out, oval, &solid(color), Some(&inside));
     }
@@ -871,6 +884,7 @@ impl Effects {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shape::MATERIALS;
 
     fn scene(material: usize, tone: f32, corner: (f32, f32)) -> Scene<'static> {
         Scene { material, tint: 0x44FF44, tone, u: 1.0, c: 1.0, behind: None, corner }
@@ -880,8 +894,8 @@ mod tests {
     /// Writes target/fx.png to look at.
     #[test]
     fn badges_and_effects_stay_inside_their_bounds() {
-        let mut sheet = Pixmap::new(330 * 6, 150 * 8).unwrap();
-        for m in 0..6 {
+        let mut sheet = Pixmap::new(330 * MATERIALS as u32, 150 * 8).unwrap();
+        for m in 0..MATERIALS {
             for (row, dark) in [false, true, false, true, false, true, false, true].into_iter().enumerate() {
                 let mut tag = Tag::new(100.0, 60.0);
                 let mut fx = Effects::default();
@@ -923,8 +937,8 @@ mod tests {
     /// However fast the mouse goes, and then nothing once it stops. Writes target/drops.png to look at.
     #[test]
     fn drops_stay_few_and_near_and_then_let_the_app_sleep() {
-        let mut sheet = Pixmap::new(460 * 6, 300 * 2).unwrap();
-        for (m, speed) in (0..24).map(|n| (n % 6, [900.0, 2500.0, 8000.0, 30000.0][n / 6])) {
+        let mut sheet = Pixmap::new(460 * MATERIALS as u32, 300 * 2).unwrap();
+        for (m, speed) in (0..4 * MATERIALS).map(|n| (n % MATERIALS, [900.0, 2500.0, 8000.0, 30000.0][n / MATERIALS])) {
             for u in [1.0, 2.0f32] {
                 let (mut fx, mut now, mut x, mut kept) = (Effects::default(), 0.0, 0.0, 0);
                 while x < 2600.0 * u as f64 {

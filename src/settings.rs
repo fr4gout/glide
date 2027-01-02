@@ -9,7 +9,7 @@ use windows_sys::core::w;
 pub const KEYS: [(&str, u32, u32, u32); 34] = [
     ("on", 1, 0, 1),
     ("feel", 1, 0, 2),
-    ("material", 0, 0, 4),
+    ("material", 0, 0, 5),
     ("size", 100, 50, 300),
     ("stretch", 1, 0, 1),
     ("tail", 1, 0, 1),
@@ -179,7 +179,7 @@ mod tests {
         assert_eq!(parse("", d), d);
         assert_eq!(parse("size what\nsize\n\u{0}\u{1} 9\nmaterial -3", d), d);
         let v = parse("size 99999\nmaterial 7\nfeel 2\nunknown 4\ncolor 99999999", d);
-        assert_eq!((v[SIZE], v[MATERIAL], v[FEEL], v[TAIL], v[COLOR]), (300, 4, 2, 1, 0xFFFFFF));
+        assert_eq!((v[SIZE], v[MATERIAL], v[FEEL], v[TAIL], v[COLOR]), (300, 5, 2, 1, 0xFFFFFF));
         let old = parse("2 150", d);
         assert_eq!((old[FEEL], old[SIZE]), (2, 150));
     }

@@ -12,6 +12,8 @@ mod icon;
 mod shape;
 #[path = "../src/text.rs"]
 mod text;
+#[path = "../src/win_cursor.rs"]
+mod win_cursor;
 
 use fx::{Effects, Scene, Tag, TagInput};
 use glide::{Glide, Input, Spring, feel};

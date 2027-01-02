@@ -1,7 +1,7 @@
 //! What the badges report, and the click sounds.
 
 use crate::fx::Part;
-use crate::shape::{ALIAS, CELL, COLUMN, GRAB, HAND, HOLD, OPEN, PAN, PAN_NS, PAN_TO, PAN_WE, ROW, ZOOM_IN, ZOOM_OUT};
+use crate::shape::{ALIAS, CELL, COLUMN, GRAB, HAND, HOLD, MATERIALS, OPEN, PAN, PAN_NS, PAN_TO, PAN_WE, ROW, ZOOM_IN, ZOOM_OUT};
 use crate::words::word;
 use crate::{mic, settings};
 use std::ptr::null_mut;
@@ -270,7 +270,7 @@ fn language() -> String {
 /// A short tick with the character of the material, as a WAV file in memory.
 fn tick(material: usize) -> Vec<u8> {
     const RATE: u32 = 44100;
-    let (pitch, len) = [(900.0, 0.06), (1700.0, 0.12), (520.0, 0.06), (260.0, 0.06f32), (260.0, 0.06), (900.0, 0.06)][material];
+    let (pitch, len) = [(900.0, 0.06), (1700.0, 0.12), (520.0, 0.06), (260.0, 0.06f32), (260.0, 0.06), (1100.0, 0.05), (900.0, 0.06)][material];
     let mut turn = 0.0f32;
     let samples: Vec<u8> = (0..(len * 1.2 * RATE as f32) as u32)
         .flat_map(|i| {
@@ -294,8 +294,8 @@ fn tick(material: usize) -> Vec<u8> {
 }
 
 pub fn click(material: usize) {
-    static SOUNDS: OnceLock<[Vec<u8>; 6]> = OnceLock::new();
-    let wav = &SOUNDS.get_or_init(|| [0, 1, 2, 3, 4, 5].map(tick))[material];
+    static SOUNDS: OnceLock<[Vec<u8>; MATERIALS]> = OnceLock::new();
+    let wav = &SOUNDS.get_or_init(|| std::array::from_fn(tick))[material];
     unsafe { PlaySoundW(wav.as_ptr() as _, null_mut(), SND_MEMORY | SND_ASYNC | SND_NODEFAULT) };
 }
 

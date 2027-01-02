@@ -1,7 +1,9 @@
 //! The look: cursor outlines that can melt into each other, and the materials they are made of.
 
 use crate::glide::Glide;
+use crate::win_cursor::WindowsCursors;
 use tiny_skia::*;
+use windows_sys::Win32::UI::WindowsAndMessaging::HCURSOR;
 
 pub const ARROW: usize = 0;
 pub const HAND: usize = 1;
@@ -44,8 +46,11 @@ pub const INK: usize = 2;
 pub const CLAY: usize = 3;
 /// Clay in a colour of your own.
 pub const CUSTOM: usize = 4;
+/// Windows' own system cursors, with Glide's motion and effects.
+pub const WINDOWS: usize = 5;
 /// Not a material to pick but a switch: black and white, as easy to see as it gets.
-pub const CONTRAST: usize = 5;
+pub const CONTRAST: usize = 6;
+pub const MATERIALS: usize = 7;
 
 /// Every outline has the same number of points, so blending them is just adding.
 const N: usize = 90;
@@ -79,8 +84,15 @@ const RESIZE: &str = "M -13 0 L -7.4 -5.6 Q -5.5 -7 -5.5 -4.6 L -5.5 -2 L 5.5 -2
 const SHORTCUT: [(f32, f32); 5] = [(16.0, 6.5), (22.5, 0.0), (17.6, 0.0), (22.5, 0.0), (22.5, 4.9)];
 
 /// Loader character for each material: length, how much it breathes, thickness, speed.
-const FLOW: [(f32, f32, f32, f32); 6] =
-    [(1.5, 3.3, 4.3, 1.0), (3.0, 0.5, 3.6, 1.25), (1.8, 3.4, 4.9, 1.1), (1.3, 1.3, 5.6, 0.7), (1.3, 1.3, 5.6, 0.7), (2.4, 1.2, 4.4, 1.0)];
+const FLOW: [(f32, f32, f32, f32); MATERIALS] = [
+    (1.5, 3.3, 4.3, 1.0),
+    (3.0, 0.5, 3.6, 1.25),
+    (1.8, 3.4, 4.9, 1.1),
+    (1.3, 1.3, 5.6, 0.7),
+    (1.3, 1.3, 5.6, 0.7),
+    (2.4, 1.2, 4.4, 1.0),
+    (2.4, 1.2, 4.4, 1.0),
+];
 
 /// Radius of the magnifier.
 const LENS: f32 = 10.0;
@@ -396,11 +408,16 @@ fn surface(
     let q = (scale / 1.4).ceil().max(1.0) as usize;
     let (gw, gh) = ((x1 - x0) / q + 2, (y1 - y0) / q + 2);
     let mask = inside.data();
-    let mut grid: Vec<(f32, f32)> =
-        (0..gw * gh).map(|n| bend((left + (n % gw * q) as f32, top + (n / gw * q) as f32), edge, bevel)).collect();
+    thread_local! {
+        static SCRATCH: std::cell::Cell<(Vec<(f32, f32)>, Vec<(f32, f32)>)> = const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+    }
+    let (mut grid, mut old) = SCRATCH.take();
+    grid.clear();
+    grid.extend((0..gw * gh).map(|n| bend((left + (n % gw * q) as f32, top + (n / gw * q) as f32), edge, bevel)));
     // narrow parts slope both ways at once, and the middle must not flip from one pixel to the next
     for _ in 0..4 {
-        let old = grid.clone();
+        old.clear();
+        old.extend_from_slice(&grid);
         for y in 1..gh - 1 {
             for x in 1..gw - 1 {
                 let i = y * gw + x;
@@ -437,11 +454,13 @@ fn surface(
             }
         }
     }
+    SCRATCH.set((grid, old));
     found
 }
 
 pub struct Artist {
     shapes: [Outline; SHAPES],
+    windows: WindowsCursors,
 }
 
 pub struct Look<'a> {
@@ -503,7 +522,23 @@ impl Artist {
                 swung(drop, 270.0),
                 swung(drop, 315.0),
             ],
+            windows: WindowsCursors::default(),
         }
+    }
+
+    /// Captures Windows' active system cursors before Glide replaces them (or after a theme change).
+    pub fn capture_windows_cursors(&mut self) {
+        self.windows.capture_system();
+    }
+
+    /// True when drawing `shape` in `material` adapts to light vs dark pixels behind the cursor.
+    pub fn needs_tone(&self, material: usize, shape: usize) -> bool {
+        matches!(material, GLASS | INK | CONTRAST) || (material == WINDOWS && self.windows.needs_tone(shape))
+    }
+
+    /// Captures an app- or browser-provided cursor handle for Windows mode.
+    pub fn capture_foreign_cursor(&mut self, shape: usize, cursor: HCURSOR) {
+        self.windows.capture_foreign(shape, cursor);
     }
 
     /// Where a point of the design lands, with the cursor's size, lean and stretch.
@@ -532,7 +567,7 @@ impl Artist {
 
     /// The ring and the plus or minus on the magnifier, where the plus folds into a minus. Also the bar across
     /// "not allowed", the question mark on "help", and the dot and small arrows for scrolling with the wheel held.
-    fn sign(out: &mut PixmapMut, g: &Glide, at: (f32, f32), look: &Look) {
+    fn sign(&self, out: &mut PixmapMut, g: &Glide, at: (f32, f32), look: &Look) {
         let [plus, minus, no, help, alias, column, row] =
             [ZOOM_IN, ZOOM_OUT, NO, HELP, ALIAS, COLUMN, ROW].map(|s| (g.blend[s].x as f32).clamp(0.0, 1.0));
         let zoom = (plus + minus).min(1.0);
@@ -548,6 +583,7 @@ impl Artist {
             INK => mix(rgba(255, 240, 236, 1.0), rgba(53, 9, 31, 1.0), t),
             CLAY => rgba(140, 46, 42, 1.0),
             CUSTOM => shades(look.tint).line,
+            WINDOWS => rgba(16, 18, 22, 1.0),
             CONTRAST => mix(rgba(255, 255, 255, 1.0), rgba(0, 0, 0, 1.0), t),
             _ => mix(rgba(22, 22, 26, 1.0), rgba(255, 255, 255, 1.0), t),
         };
@@ -559,6 +595,7 @@ impl Artist {
                 let s = shades(look.tint);
                 if s.deep { s.shade } else { s.light }
             }
+            WINDOWS => rgba(255, 255, 255, 0.95),
             CONTRAST => mix(rgba(0, 0, 0, 1.0), rgba(255, 255, 255, 1.0), t),
             _ => mix(rgba(255, 255, 255, 0.9), rgba(22, 22, 26, 0.8), t),
         };
@@ -614,6 +651,11 @@ impl Artist {
 
     /// How far a drawing gets from the hot spot in whole pixels: left, top, right, bottom.
     pub fn reach(&mut self, g: &Glide, look: &Look) -> [i32; 4] {
+        if look.material == WINDOWS
+            && let Some(r) = self.windows.reach(g, look.scale, look.shadow)
+        {
+            return r;
+        }
         self.flow(g, look);
         let edge = self.edge(g, (0.0, 0.0), look.scale);
         // the only sign that lies beside the outline
@@ -634,6 +676,9 @@ impl Artist {
 
     /// Draws the cursor with its hot spot at `at`, in pixels of `out`.
     pub fn draw(&mut self, out: &mut PixmapMut, g: &Glide, at: (f32, f32), look: &Look) {
+        if look.material == WINDOWS && self.windows.draw(out, g, at, look.scale, look.time, look.shadow) {
+            return;
+        }
         let scale = look.scale;
         self.flow(g, look);
         let edge = self.edge(g, at, scale);
@@ -700,6 +745,10 @@ impl Artist {
                 out.fill_path(&path, &shine(10.0, 0.4), FillRule::Winding, id, None);
                 out.stroke_path(&path, &solid(line), &stroke(1.0), id, None);
             }
+            WINDOWS => {
+                out.fill_path(&path, &solid(rgba(255, 255, 255, 1.0)), FillRule::Winding, id, None);
+                out.stroke_path(&path, &solid(rgba(16, 18, 22, 0.95)), &stroke(1.1), id, None);
+            }
             CONTRAST => {
                 let (black, white) = (rgba(0, 0, 0, 1.0), rgba(255, 255, 255, 1.0));
                 let (body, edge) = (mix(black, white, t), mix(white, black, t));
@@ -735,7 +784,7 @@ impl Artist {
                 out.stroke_path(&path, &solid(line), &stroke(0.9), id, None);
             }
         }
-        Self::sign(out, g, at, look);
+        self.sign(out, g, at, look);
     }
 }
 
@@ -769,9 +818,9 @@ mod tests {
     #[test]
     fn nothing_is_cut_off_by_the_reach() {
         let mut artist = Artist::new();
-        for n in 0..SHAPES * 6 * 3 * 2 * 4 {
-            let (s, material, scale) = (n % SHAPES, n / SHAPES % 6, [0.5, 1.0, 2.3f32][n / SHAPES / 6 % 3]);
-            let (shadow, pull) = (n / SHAPES / 18 % 2 == 0, n / SHAPES / 36);
+        for n in 0..SHAPES * MATERIALS * 3 * 2 * 4 {
+            let (s, material, scale) = (n % SHAPES, n / SHAPES % MATERIALS, [0.5, 1.0, 2.3f32][n / SHAPES / MATERIALS % 3]);
+            let (shadow, pull) = (n / SHAPES / (MATERIALS * 3) % 2 == 0, n / SHAPES / (MATERIALS * 6));
             let mut g = Glide::new(0.0, 0.0);
             g.blend = [Spring::default(); SHAPES];
             g.blend[s].x = 1.0;
@@ -824,7 +873,7 @@ mod tests {
     #[test]
     fn a_cursor_hides_only_one_place_beside_it() {
         let mut artist = Artist::new();
-        for (material, s) in (0..6).flat_map(|m| (0..SHAPES).map(move |s| (m, s))) {
+        for (material, s) in (0..MATERIALS).flat_map(|m| (0..SHAPES).map(move |s| (m, s))) {
             let mut g = Glide::new(0.0, 0.0);
             g.blend = [Spring::default(); SHAPES];
             g.blend[s].x = 1.0;

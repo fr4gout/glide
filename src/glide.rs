@@ -1,6 +1,6 @@
 //! The motion: where the drawn cursor is, given where the real one is. No Windows code here.
 
-use crate::shape::{ALIAS, ARROW, DROP, HAND, HOLD, LOADER, PAN, SHAPES, TEXT, TICK};
+use crate::shape::{ALIAS, ARROW, DROP, HAND, HOLD, LOADER, MATERIALS, PAN, SHAPES, TEXT, TICK, WINDOWS};
 use std::f64::consts::TAU;
 
 #[derive(Clone, Copy, Default, Debug)]
@@ -43,18 +43,21 @@ pub struct Feel {
     stretch: f64,
     /// Size while a button is held.
     press: f64,
+    /// Melt through a drop and cross-blend when changing shapes (off for Windows' own bitmap cursors).
+    morph: bool,
 }
 
 /// Crisp, Smooth, Liquid: speed, damping, eagerness, wobble. These numbers are the feel; tune them here.
 const FEELS: [(f64, f64, f64, f64); 3] = [(9.0, 1.0, 0.4, 0.8), (4.6, 0.78, 0.55, 0.42), (2.9, 0.52, 0.4, 0.13)];
 
-/// Glass, Metal, Ink, Clay, Custom, high contrast: speed, damping, stretch, and how far a click squashes it.
-const WEIGHT: [(f64, f64, f64, f64); 6] = [
+/// Glass, Metal, Ink, Clay, Custom, Windows, high contrast: speed, damping, stretch, and how far a click squashes it.
+const WEIGHT: [(f64, f64, f64, f64); MATERIALS] = [
     (1.0, 1.0, 1.0, 0.84),
     (0.85, 1.2, 0.4, 0.93),
     (1.1, 0.92, 1.5, 0.78),
     (0.88, 1.15, 0.8, 0.62),
     (0.88, 1.15, 0.8, 0.62),
+    (1.0, 1.0, 1.0, 0.86),
     (1.0, 1.0, 0.8, 0.86),
 ];
 
@@ -67,7 +70,7 @@ pub fn feel(feel: usize, material: usize, stretch: bool, strength: f64) -> Feel 
     // gentler than one to one, or twice the strength would feel like steering a boat
     let more = strength.powf(0.7);
     let stretch = if stretch { st * more } else { 0.0 };
-    Feel { hz: hz * faster / more, damping: damping * damper, lead, wobble: wobble * damper, stretch, press }
+    Feel { hz: hz * faster / more, damping: damping * damper, lead, wobble: wobble * damper, stretch, press, morph: material != WINDOWS }
 }
 
 /// How much shorter the glide gets on the fastest screens. It is as it always was at 60 pictures a second and below.
@@ -218,10 +221,13 @@ impl Glide {
             let grip = matches!((self.shown, i.shape), (HAND, HOLD) | (HOLD, HAND));
             let swing = self.shown.min(i.shape) >= PAN;
             self.shown = i.shape;
-            self.droplet = if i.calm || grip || swing { 0.0 } else { DROPLET_SECS };
+            self.droplet = if i.calm || !feel.morph || grip || swing { 0.0 } else { DROPLET_SECS };
         }
         self.droplet -= dt;
         let shape = if self.droplet > 0.0 { DROP } else { self.shown };
+        if !feel.morph {
+            self.wear(shape);
+        }
 
         // looser when fast, tighter when slow, near-instant on click
         let (w, z, lead) = if self.snap > 0.0 {
@@ -259,8 +265,10 @@ impl Glide {
             self.lean.to(lean, 20.0, 0.6, h);
             self.press.to(self.targets[0], 38.0, 0.45, h);
             self.tone.to(self.targets[2], 16.0, 1.0, h);
-            for (n, b) in self.blend.iter_mut().enumerate() {
-                b.to((n == shape) as u8 as f64, 40.0, 0.86, h);
+            if feel.morph {
+                for (n, b) in self.blend.iter_mut().enumerate() {
+                    b.to((n == shape) as u8 as f64, 40.0, 0.86, h);
+                }
             }
         }
     }
@@ -350,7 +358,7 @@ mod tests {
     #[test]
     fn every_feel_and_material_lands_on_the_real_cursor_and_sleeps() {
         for f in 0..3 {
-            for m in 0..6 {
+            for m in 0..MATERIALS {
                 for hz in [30.0, 60.0, 144.0, 360.0] {
                     let (g, _) = flick(&feel(f, m, true, 1.0), 1.0 / hz);
                     assert!((g.x.x - 400.0).abs() < 0.05, "feel {f} material {m} at {hz} Hz: {}", g.x.x);
@@ -369,7 +377,7 @@ mod tests {
 
     #[test]
     fn fast_screens_get_a_shorter_glide_without_more_bounce() {
-        for (f, m, s) in (0..36).map(|n| (n % 3, n / 3 % 6, [1.0, 2.0][n / 18])) {
+        for (f, m, s) in (0..3 * MATERIALS * 2).map(|n| (n % 3, n / 3 % MATERIALS, [1.0, 2.0][n / (3 * MATERIALS)])) {
             let feel = feel(f, m, true, s);
             let (slow, bounce) = (trail(&feel, 60.0), flick(&feel, 1.0 / 60.0).1);
             for hz in [100.0, 144.0, 165.0, 240.0, 360.0, 500.0] {
@@ -472,6 +480,21 @@ mod tests {
             assert!(stretched > 0.1, "it still stretches at {hz} Hz: {stretched}");
             assert!(g.at_rest(), "still moving at {hz} Hz");
         }
+    }
+
+    #[test]
+    fn windows_mode_switches_shapes_instantly_without_crossfade() {
+        let mut g = Glide::new(0.0, 0.0);
+        let f = feel(1, WINDOWS, true, 1.0);
+        let mut i = input(0.0);
+        i.shape = TEXT;
+        g.step(&i, &f, 1.0 / 144.0);
+        assert_eq!((g.blend[TEXT].x, g.blend[ARROW].x, g.blend[DROP].x), (1.0, 0.0, 0.0));
+        assert!(g.at_rest());
+        i.shape = HAND;
+        g.step(&i, &f, 1.0 / 144.0);
+        assert_eq!((g.blend[HAND].x, g.blend[TEXT].x, g.blend[DROP].x), (1.0, 0.0, 0.0));
+        assert!(g.at_rest());
     }
 
     #[test]

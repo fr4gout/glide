@@ -7,6 +7,7 @@ metal Metal
 ink Mürekkep
 clay Kil
 custom Özel
+windows Windows
 crisp Keskin
 smooth Yumuşak
 liquid Sıvı

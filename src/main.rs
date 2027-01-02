@@ -12,6 +12,7 @@ mod shape;
 mod text;
 #[allow(dead_code)] // the panel uses the rest
 mod words;
+mod win_cursor;
 
 use fx::{Effects, Scene, Tag, TagInput};
 use glide::{Glide, Input, Shake, breath, feel};
@@ -21,6 +22,7 @@ use settings::{get, is, set};
 use shape::*;
 use std::os::windows::process::CommandExt;
 use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 use tiny_skia::Pixmap;
@@ -67,6 +69,10 @@ static MENU_ASKED: AtomicBool = AtomicBool::new(false);
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 /// Windows may have put its own cursors back, as it does with a new theme or screen.
 static UNDRESSED: AtomicBool = AtomicBool::new(false);
+/// Monitor layout, resolution or refresh rate changed.
+static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
+/// Windows changed its theme or cursor scheme, so captured system cursors should be refreshed.
+static CURSORS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Windows adds a shadow to every cursor.
 static SHADED: AtomicBool = AtomicBool::new(false);
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
@@ -127,7 +133,12 @@ impl MenuGlass {
         let moving = self.bend && worn.is_some() && self.moved.is_some_and(|t| t.elapsed().as_millis() < 300);
         let near = (60.0 * c) as i32;
         let around = |r: i32| (at.x - r, at.y - r, 2 * r, 2 * r);
-        eye.look_bare(around(near + 100), moving, 4); // some room for a mouse on the move
+        let needs_eye = self.bend || effects.active() || worn.is_some_and(|(shape, _)| artist.needs_tone(material, shape));
+        if needs_eye {
+            eye.look_bare(around(near + 100), moving, 4); // some room for a mouse on the move
+        } else {
+            eye.close();
+        }
         let serial = eye.serial();
         let behind = eye.latest();
         let fits = self.fits.filter(|f| worn.is_some_and(|w| w.1 == f.0)).map_or(c, |f| f.1);
@@ -384,7 +395,16 @@ unsafe fn run() {
         }
         hear_hands(hwnd);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
+        // Restore clean system cursors first so a hard-killed previous run's cursors are never captured
+        undress();
         let mut artist = Artist::new();
+        artist.capture_windows_cursors();
+        let wake = hwnd as usize;
+        win_cursor::watch_registry(move || {
+            CURSORS_CHANGED.store(true, Relaxed);
+            UNDRESSED.store(true, Relaxed);
+            PostMessageW(wake as HWND, WM_NULL, 0, 0);
+        });
         ICON.store(tray_icon() as isize, Relaxed);
         tray(hwnd, NIM_ADD, false);
         mic::watch();
@@ -415,6 +435,7 @@ unsafe fn run() {
         let mut worn = None;
         let (mut native, mut native_dark, mut plain) = (Native::default(), false, false);
         let mut pace = Pace::new();
+        let mut last_mon: HMONITOR = null_mut();
         // a frame is little work, but late is late
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let mut menu_glass = MenuGlass::default();
@@ -489,6 +510,11 @@ unsafe fn run() {
                 sense::cursor_moved();
             }
             let scale = scale_at(at);
+            let mon = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            if mon != last_mon || DISPLAY_CHANGED.swap(false, Relaxed) {
+                last_mon = mon;
+                pace.set_refresh_hz(refresh_hz_of(mon));
+            }
             let end = FOCUS_END.load(Relaxed);
             let left = end.saturating_sub(GetTickCount64());
             if end != 0 && left == 0 {
@@ -528,6 +554,9 @@ unsafe fn run() {
             let shape = known.iter().find(|k| k.0 == info.hCursor).map(|k| k.1).or_else(|| {
                 if stranger.0 != info.hCursor {
                     stranger = (info.hCursor, sense::stranger(info.hCursor));
+                    if let Some(s) = stranger.1 {
+                        artist.capture_foreign_cursor(s, info.hCursor);
+                    }
                 }
                 stranger.1
             });
@@ -547,6 +576,15 @@ unsafe fn run() {
             let exact = is(settings::INSTANT) || calm || get(settings::STRENGTH) == 0;
             let as_it_is = plain && scale == GetDpiForSystem() as f32 / 96.0;
             let ours = exact && as_it_is && !stand_in;
+            if CURSORS_CHANGED.swap(false, Relaxed) {
+                if worn.is_some() {
+                    undress();
+                    worn = None;
+                }
+                artist.capture_windows_cursors();
+                stranger = (null_mut(), None);
+                seen = None;
+            }
             if UNDRESSED.swap(false, Relaxed) && worn.is_some() {
                 worn = None;
             }
@@ -657,12 +695,12 @@ unsafe fn run() {
                 if std::mem::replace(&mut native_dark, dark) != dark {
                     native.stale = known.map(|k| k.2).to_vec();
                 }
-                if let Some(id) = native.stale.pop()
-                    && on != Some(id)
-                    && let Some(k) = known.iter().find(|k| k.2 == id)
-                {
-                    Native::dress(&mut artist, k.1, id, material, scale * chosen as f32, dark);
-                    native.now.take_if(|n| n.0 == id);
+                if let Some(pos) = native.stale.iter().rposition(|&id| on != Some(id)) {
+                    let id = native.stale.swap_remove(pos);
+                    if let Some(k) = known.iter().find(|k| k.2 == id) {
+                        Native::dress(&mut artist, k.1, id, material, scale * chosen as f32, dark);
+                        native.now.take_if(|n| n.0 == id);
+                    }
                 }
             }
 
@@ -740,10 +778,13 @@ unsafe fn run() {
                 _ => 60,
             };
             let area = (x0, y0, x1 - x0 + 16, y1 - y0 + 16);
+            let needs_tone = !held && (artist.needs_tone(material, shape) || tag.visible() || effects.active());
             if bend_wanted {
                 eye.look(area, moving, pause);
-            } else {
+            } else if needs_tone {
                 eye.look_bare(area, moving, pause);
+            } else {
+                eye.close();
             }
 
             // at rest and nothing new: no redraw, just sleep until the mouse moves. The timeout
@@ -885,6 +926,23 @@ unsafe fn screen_at(at: POINT) -> RECT {
     }
 }
 
+unsafe fn refresh_hz_of(mon: HMONITOR) -> f64 {
+    unsafe {
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(mon, &mut info as *mut _ as *mut MONITORINFO) == 0 {
+            return 0.0;
+        }
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        if EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) == 0 {
+            return 0.0;
+        }
+        // 0 and 1 mean hardware default rather than a real refresh rate
+        if mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency as f64 } else { 0.0 }
+    }
+}
+
 unsafe fn animations_off() -> bool {
     unsafe {
         let mut on = 1i32;
@@ -915,16 +973,20 @@ fn watch_for_games() {
 }
 
 unsafe fn place_of(at: POINT) -> Place {
+    type GetWindowBandFn = unsafe extern "system" fn(HWND, *mut u32) -> i32;
+    static GET_WINDOW_BAND: OnceLock<Option<GetWindowBandFn>> = OnceLock::new();
     unsafe {
         if GAME.load(Relaxed) {
             return Place::Game;
         }
         // GetWindowBand is undocumented; if it ever goes away we just skip this check
-        let user32 = GetModuleHandleW(w!("user32.dll"));
-        let Some(f) = GetProcAddress(user32, c"GetWindowBand".as_ptr() as _) else {
+        let Some(get_band) = *GET_WINDOW_BAND.get_or_init(|| {
+            let user32 = GetModuleHandleW(w!("user32.dll"));
+            let f = GetProcAddress(user32, c"GetWindowBand".as_ptr() as _)?;
+            Some(std::mem::transmute::<_, GetWindowBandFn>(f))
+        }) else {
             return Place::Desktop;
         };
-        let get_band: unsafe extern "system" fn(HWND, *mut u32) -> i32 = std::mem::transmute(f);
         let mut band = 0;
         const DESKTOP: u32 = 1;
         let above = get_band(GetAncestor(WindowFromPoint(at), GA_ROOT), &mut band) != 0 && band > DESKTOP;
@@ -1006,7 +1068,7 @@ fn sketch(artist: &mut Artist, shape: usize, material: usize, mut c: f32, dark: 
     // Windows squeezes anything larger than this, and the tip would no longer be where the mouse is
     let most = unsafe { GetSystemMetrics(SM_CXCURSOR) }.max(32) as u32;
     loop {
-        let hot = (18.0 * c).ceil() as u32;
+        let hot = (22.0 * c).ceil() as u32;
         let px = hot + (40.0 * c).ceil() as u32;
         let mut pic = Pixmap::new(px, px).unwrap();
         let corner = under.map_or((0.0, 0.0), |(_, at)| ((at.x - hot as i32) as f32, (at.y - hot as i32) as f32));
@@ -1081,7 +1143,7 @@ unsafe fn menu(hwnd: HWND) {
         let focus = if FOCUS_END.load(Relaxed) == 0 { "menu_focus_start" } else { "menu_focus_stop" };
         AppendMenuW(m, 0, FOCUS_ITEM, label(focus, 4, "Ctrl+Alt+F").as_ptr());
         line(m);
-        for (i, name) in ["glass", "metal", "ink", "clay", "custom"].into_iter().enumerate() {
+        for (i, name) in ["glass", "metal", "ink", "clay", "custom", "windows"].into_iter().enumerate() {
             AppendMenuW(m, tick(!is(settings::CONTRAST) && get(settings::MATERIAL) as usize == i), MATERIAL + i, wide(name).as_ptr());
         }
         AppendMenuW(m, tick(is(settings::CONTRAST)), CONTRAST_ITEM, wide("contrast").as_ptr());
@@ -1156,8 +1218,18 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             TRAY if matches!(lp as u32, WM_LBUTTONUP | NOTE_CLICKED) => open_settings(),
             TRAY if lp as u32 == WM_RBUTTONUP => MENU_ASKED.store(true, Relaxed),
-            WM_DISPLAYCHANGE | WM_THEMECHANGED => UNDRESSED.store(true, Relaxed),
-            WM_SETTINGCHANGE if wp as u32 == SPI_SETCURSORS => UNDRESSED.store(true, Relaxed),
+            WM_DISPLAYCHANGE => {
+                UNDRESSED.store(true, Relaxed);
+                DISPLAY_CHANGED.store(true, Relaxed);
+            }
+            WM_THEMECHANGED => {
+                UNDRESSED.store(true, Relaxed);
+                CURSORS_CHANGED.store(true, Relaxed);
+            }
+            WM_SETTINGCHANGE if matches!(wp as u32, SPI_SETCURSORS | 0x2029) => {
+                UNDRESSED.store(true, Relaxed);
+                CURSORS_CHANGED.store(true, Relaxed);
+            }
             WM_CLOSE | WM_ENDSESSION => PostQuitMessage(0),
             _ if msg == TASKBAR_CREATED.load(Relaxed) && msg != 0 => tray(hwnd, NIM_ADD, false),
             _ => return DefWindowProcW(hwnd, msg, wp, lp),
@@ -1230,7 +1302,7 @@ mod tests {
         let parts = [(Some(true), "Muted".to_string()), (None, "Caps".to_string())];
         // 60 rounds passed too, but take half a minute
         for round in 0..10 {
-            let (material, scale) = (round % 6, [1.0, 1.25, 1.5, 2.0f32][any(4) as usize]);
+            let (material, scale) = (round % MATERIALS, [1.0, 1.25, 1.5, 2.0f32][any(4) as usize]);
             let feel = feel(any(3) as usize, material, true, any(9) as f64 / 4.0);
             let chosen = [0.5, 1.0, 2.0, 3.0f64][any(4) as usize];
             let (mut g, mut tag, mut effects, mut shake) = (Glide::new(0.0, 0.0), Tag::new(0.0, 0.0), Effects::default(), Shake::default());
@@ -1307,10 +1379,10 @@ mod tests {
     fn the_scroll_bead_fits_beside_a_cursor() {
         let mut artist = Artist::new();
         let at = POINT { x: -500, y: 300 };
-        let mut sheet = Pixmap::new(200 * 6, 200).unwrap();
+        let mut sheet = Pixmap::new(200 * MATERIALS as u32, 200).unwrap();
         sheet.fill(tiny_skia::Color::from_rgba8(90, 120, 150, 255));
-        for material in 0..6 {
-            let u = [1.0, 1.25, 1.5, 2.0, 1.5, 1.0][material];
+        for material in 0..MATERIALS {
+            let u = [1.0, 1.25, 1.5, 2.0, 1.5, 1.25, 1.0][material];
             let (pic, hot, c) = sketch(&mut artist, ARROW, material, u, false, None);
             let mut effects = Effects::default();
             effects.scroll(-120);

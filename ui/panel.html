@@ -29,8 +29,8 @@ h1,h2,p{margin:0}
 .seg{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;position:relative;padding:4px}
 .seg>i{position:absolute;inset-block:4px;inset-inline-start:4px;width:calc((100% - 8px)/var(--n));border-radius:14px;background:var(--chip);box-shadow:0 2px 8px #0000001f,inset 0 1px 0 #ffffff40;transform:translateX(calc(var(--i)*100%*var(--way)));transition:transform .6s var(--spring)}
 .seg button{position:relative;height:40px;font-weight:600;border-radius:14px}
-.mats button{height:96px;display:grid;place-items:center;align-content:center;gap:4px;font-size:13px}
-.mats img{width:58px;height:58px;margin-left:8px;transition:transform .6s var(--spring)}
+.mats button{height:92px;display:grid;place-items:center;align-content:center;gap:4px;font-size:12.5px}
+.mats img{width:52px;height:52px;margin-inline-start:6px;transition:transform .6s var(--spring)}
 .mats button:hover img{transform:translateY(-2px) rotate(-6deg)}
 .mats [aria-pressed=true] img{transform:scale(1.14)}
 .mats button:active img{transform:scale(.86)}
@@ -132,7 +132,7 @@ option{color:var(--ink);background:var(--desk)}
 .panel .rim{position:absolute;inset:0;border-radius:inherit;box-shadow:inset 0 0 0 1px var(--rim),inset 2px 2px 1px -1px #fff,inset -2px -2px 1px -1px #ffffffa6,inset 0 0 12px #ffffff38}
 .panel .in{position:relative;padding:18px;display:grid;gap:12px}
 .panel .bar{padding-inline:6px 0;height:40px}
-.panel .mats button{height:84px}.panel .mats img{width:50px;height:50px}
+.panel .mats button{height:78px;font-size:11px}.panel .mats img{width:40px;height:40px;margin-inline-start:3px}
 .pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
 .tile{display:block;text-align:start;padding:11px 16px;font-weight:600}.tile small{display:block;color:var(--soft);font-weight:500}
 .tile[aria-pressed=true]{background:var(--chip)}
@@ -224,12 +224,14 @@ const speak=()=>{Object.assign(document.documentElement,{lang:CODE,dir:WAY});
 const learn=()=>{const s=document.createElement('script');s.src='/words.js?'+performance.now();s.onload=()=>{s.remove();if(st.language!==LANGUAGE)return learn();speak();sync()};document.head.append(s)};
 const send=m=>window.ipc?.postMessage(m);
 const st={running:1,startup:0,left:0,on:1,feel:1,material:0,size:100,stretch:1,tail:1,clicks:1,shake:1,sound:0,mic:1,caps:1,lang:1,copied:1,focus:25,bend:1,scroll:1,updates:1,share:0,strength:100,breathe:1,video:1,look:0,typing:1,contrast:0,dot:0,keys:1,key_glide:1,key_size:1,key_focus:1,key_mic:1,instant:0,color:0xc1dcc1,drops:0,language:LANGUAGE,dark:+(document.documentElement.dataset.theme==='dark'),tab:0,version:''};
-const NAMES={material:['glass','metal','ink','clay','custom'],feel:['crisp','smooth','liquid'],mic:['mic_off','mic_muted','mic_always'],look:['look_windows','look_light','look_dark'],share:['share_screen','share_window'],tab:['page_cursor','page_motion','page_badges','page_app']};
+const NAMES={material:['glass','metal','ink','clay','custom','windows'],feel:['crisp','smooth','liquid'],mic:['mic_off','mic_muted','mic_always'],look:['look_windows','look_light','look_dark'],share:['share_screen','share_window'],tab:['page_cursor','page_motion','page_badges','page_app']};
 /* custom clay is drawn here, in the shades that shape.rs mixes, so it follows the colour at once */
 const code=c=>'#'+c.toString(16).padStart(6,'0');
 const clay=c=>{const v=[c>>16,c>>8&255,c&255],m=(to,t)=>`rgb(${v.map(x=>Math.round(x+(to-x)*t))})`,deep=v[0]*299+v[1]*587+v[2]*114<71400,d='M3 0Q4.6 0 6 1.3L22 16.2Q25.6 20.2 20.6 20.7L14.2 21.2Q11.8 21.4 10.2 23.2L6 27.8Q2.2 31 1.6 26L0 3.4Q-.2 0 3 0Z';
  return 'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8.56 -6.38 46.65 46.65"><defs><linearGradient id="b" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="23.2" y2="28.8"><stop stop-color="${m(255,.65)}"/><stop offset=".5" stop-color="${m(0,0)}"/><stop offset="1" stop-color="${m(0,.2)}"/></linearGradient><radialGradient id="g" gradientUnits="userSpaceOnUse" cx="5.4" cy="6.2" r="8.9"><stop stop-color="#fff" stop-opacity=".4"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient><clipPath id="c"><path d="${d}"/></clipPath></defs>${[[1.5,.12],[3,.09],[4.5,.05]].map(([y,a])=>`<path transform="translate(${y*.45} ${y*.9})" opacity="${a}" d="${d}"/>`).join('')}<path fill="url(#b)" d="${d}"/><path clip-path="url(#c)" fill="none" stroke="${m(0,.5)}" stroke-opacity=".12" stroke-width="5.4" d="${d}"/><path fill="url(#g)" stroke="${deep?m(255,.65):m(0,.55)}" stroke-width=".9" stroke-linejoin="round" d="${d}"/></svg>`)};
-const picture=n=>n==='custom'?`<img class="custom" src="${clay(st.color)}" alt="">`:`<img src="/big-${n}.png" alt="">`;
+const winArrow=()=>{const d='M1.5 .5L1.5 27L7.6 21.1L12.1 29.6L15.8 27.6L11.4 19.3L20.1 19.3Z';
+ return 'data:image/svg+xml,'+encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="-8.56 -6.38 46.65 46.65">${[[1.5,.12],[3,.09],[4.5,.05]].map(([y,a])=>`<path transform="translate(${y*.45} ${y*.9})" opacity="${a}" d="${d}"/>`).join('')}<path fill="#fff" stroke="#111" stroke-width="1.45" stroke-linejoin="round" d="${d}"/></svg>`)};
+const picture=n=>n==='custom'?`<img class="custom" src="${clay(st.color)}" alt="">`:n==='windows'?`<img src="${winArrow()}" alt="">`:`<img src="/big-${n}.png" alt="">`;
 let painted=st.color;
 /* the picker thinks in hue, strength and light. They are kept, because grey and black forget their hue */
 let hsv=[0,0,0];

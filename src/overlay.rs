@@ -5,7 +5,7 @@ use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tiny_skia::{Color, PixmapMut};
+use tiny_skia::PixmapMut;
 use windows_sys::Win32::Foundation::*;
 use windows_sys::Win32::Graphics::Gdi::*;
 use windows_sys::Win32::System::Threading::*;
@@ -90,10 +90,15 @@ impl Overlay {
             GdiFlush();
             let wide = self.canvas.w;
             let data = std::slice::from_raw_parts_mut(self.canvas.bits, (wide * h * 4) as usize);
+            let (row_bytes, stride) = ((w * 4) as usize, (wide * 4) as usize);
+            for row in data.chunks_exact_mut(stride) {
+                row[..row_bytes].fill(0);
+            }
             let Some(mut pic) = PixmapMut::from_bytes(data, wide as u32, h as u32) else { return };
-            pic.fill(Color::TRANSPARENT);
             draw(&mut pic);
-            to_bgra(data);
+            for row in data.chunks_exact_mut(stride) {
+                to_bgra(&mut row[..row_bytes]);
+            }
             let (op, alpha) = (AC_SRC_OVER as u8, AC_SRC_ALPHA as u8);
             let blend = BLENDFUNCTION { BlendOp: op, BlendFlags: 0, SourceConstantAlpha: self.opacity, AlphaFormat: alpha };
             let (at, size, zero) = (POINT { x, y }, SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
@@ -204,7 +209,10 @@ impl Eye {
     }
 
     pub fn close(&self) {
-        self.0.want.lock().unwrap().on = false;
+        let was_on = std::mem::replace(&mut self.0.want.lock().unwrap().on, false);
+        if was_on {
+            unsafe { SetEvent(self.0.asked as HANDLE) };
+        }
     }
 
     pub fn latest(&self) -> Arc<Behind> {
@@ -264,10 +272,20 @@ unsafe extern "system" fn seen(
 /// ponytail: its picture callback is marked as old by Microsoft. If it ever goes away we are back to
 /// hiding from recordings while the glass bends; Windows.Graphics.Capture would be the next thing to try.
 struct Lens {
+    host: HWND,
     hwnd: HWND,
     side: i32,
     /// The last picture, with its corner measured from the block it was cut from, and where that block was.
     last: (Behind, (i32, i32)),
+}
+
+impl Drop for Lens {
+    fn drop(&mut self) {
+        unsafe {
+            MagSetImageScalingCallback(self.hwnd, None);
+            DestroyWindow(self.host); // takes the child magnifier with it
+        }
+    }
 }
 
 /// Asked twice within one frame of the screen, the magnifier gives its last picture again, although that was of another
@@ -299,7 +317,7 @@ unsafe fn magnifier(mut ours: [HWND; 4], side: i32) -> Option<Lens> {
         if !ready {
             DestroyWindow(host); // takes the lens with it
         }
-        ready.then_some(Lens { hwnd: lens, side, last: Default::default() })
+        ready.then_some(Lens { host, hwnd: lens, side, last: Default::default() })
     }
 }
 
@@ -324,6 +342,10 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
         loop {
             let want = *s.want.lock().unwrap();
             if !want.on {
+                if !lenses.is_empty() {
+                    lenses.clear();
+                    s.clean.store(false, Relaxed);
+                }
                 rest(s.asked as HANDLE, INFINITE);
                 continue;
             }
@@ -332,6 +354,10 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
                 continue;
             };
             let shot = if want.bare {
+                if !lenses.is_empty() {
+                    lenses.clear();
+                    s.clean.store(false, Relaxed);
+                }
                 grab(&mut canvas, area)
             } else {
                 let clear = if Instant::now() >= retry { look_through(&mut lenses, ours, area) } else { None };
@@ -355,6 +381,8 @@ unsafe fn watch(s: &Shared, ours: [HWND; 4]) {
             // at rest, look now and then, and more often while something moves behind the glass
             let pause = if want.moving {
                 want.pause
+            } else if want.bare {
+                500
             } else if same {
                 120
             } else {
@@ -446,6 +474,7 @@ unsafe fn grab(canvas: &mut Canvas, (x, y, w, h): (i32, i32, i32, i32)) -> Behin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tiny_skia::Color;
     use windows_sys::Win32::UI::HiDpi::*;
 
     /// Needs a real screen: `cargo test --release -- --ignored recordings`. Shows a red square for a moment.
