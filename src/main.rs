@@ -651,8 +651,9 @@ unsafe fn run() {
                 dark = b < if dark { 140 } else { 115 };
             }
 
-            // the Windows cursor to draw on, if this is one of them
-            let on = known.iter().find(|k| ours && k.0 == info.hCursor).map(|k| k.2);
+            // The Windows cursor to draw on, if this is one of them. Not while the app hides and shows it as you type:
+            // each change between it and our own window takes a moment, and for that moment there is no cursor at all
+            let on = known.iter().find(|k| ours && !kept.hid() && k.0 == info.hCursor).map(|k| k.2);
             if ours {
                 if std::mem::replace(&mut native_dark, dark) != dark {
                     native.stale = known.map(|k| k.2).to_vec();
