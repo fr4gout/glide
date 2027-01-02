@@ -408,11 +408,16 @@ fn surface(
     let q = (scale / 1.4).ceil().max(1.0) as usize;
     let (gw, gh) = ((x1 - x0) / q + 2, (y1 - y0) / q + 2);
     let mask = inside.data();
-    let mut grid: Vec<(f32, f32)> =
-        (0..gw * gh).map(|n| bend((left + (n % gw * q) as f32, top + (n / gw * q) as f32), edge, bevel)).collect();
+    thread_local! {
+        static SCRATCH: std::cell::Cell<(Vec<(f32, f32)>, Vec<(f32, f32)>)> = const { std::cell::Cell::new((Vec::new(), Vec::new())) };
+    }
+    let (mut grid, mut old) = SCRATCH.take();
+    grid.clear();
+    grid.extend((0..gw * gh).map(|n| bend((left + (n % gw * q) as f32, top + (n / gw * q) as f32), edge, bevel)));
     // narrow parts slope both ways at once, and the middle must not flip from one pixel to the next
     for _ in 0..4 {
-        let old = grid.clone();
+        old.clear();
+        old.extend_from_slice(&grid);
         for y in 1..gh - 1 {
             for x in 1..gw - 1 {
                 let i = y * gw + x;
@@ -449,6 +454,7 @@ fn surface(
             }
         }
     }
+    SCRATCH.set((grid, old));
     found
 }
 

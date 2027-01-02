@@ -22,6 +22,7 @@ use settings::{get, is, set};
 use shape::*;
 use std::os::windows::process::CommandExt;
 use std::ptr::{null, null_mut};
+use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicI32, AtomicIsize, AtomicU32, AtomicU64, Ordering::Relaxed};
 use std::time::Instant;
 use tiny_skia::Pixmap;
@@ -68,6 +69,8 @@ static MENU_ASKED: AtomicBool = AtomicBool::new(false);
 static WHEEL: AtomicI32 = AtomicI32::new(0);
 /// Windows may have put its own cursors back, as it does with a new theme or screen.
 static UNDRESSED: AtomicBool = AtomicBool::new(false);
+/// Monitor layout, resolution or refresh rate changed.
+static DISPLAY_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Windows changed its theme or cursor scheme, so captured system cursors should be refreshed.
 static CURSORS_CHANGED: AtomicBool = AtomicBool::new(false);
 /// Windows adds a shadow to every cursor.
@@ -425,6 +428,7 @@ unsafe fn run() {
         let mut worn = None;
         let (mut native, mut native_dark, mut plain) = (Native::default(), false, false);
         let mut pace = Pace::new();
+        let mut last_mon: HMONITOR = null_mut();
         // a frame is little work, but late is late
         SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST);
         let mut menu_glass = MenuGlass::default();
@@ -499,6 +503,11 @@ unsafe fn run() {
                 sense::cursor_moved();
             }
             let scale = scale_at(at);
+            let mon = MonitorFromPoint(at, MONITOR_DEFAULTTONEAREST);
+            if mon != last_mon || DISPLAY_CHANGED.swap(false, Relaxed) {
+                last_mon = mon;
+                pace.set_refresh_hz(refresh_hz_of(mon));
+            }
             let end = FOCUS_END.load(Relaxed);
             let left = end.saturating_sub(GetTickCount64());
             if end != 0 && left == 0 {
@@ -907,6 +916,23 @@ unsafe fn screen_at(at: POINT) -> RECT {
     }
 }
 
+unsafe fn refresh_hz_of(mon: HMONITOR) -> f64 {
+    unsafe {
+        let mut info: MONITORINFOEXW = std::mem::zeroed();
+        info.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32;
+        if GetMonitorInfoW(mon, &mut info as *mut _ as *mut MONITORINFO) == 0 {
+            return 0.0;
+        }
+        let mut mode: DEVMODEW = std::mem::zeroed();
+        mode.dmSize = size_of::<DEVMODEW>() as u16;
+        if EnumDisplaySettingsW(info.szDevice.as_ptr(), ENUM_CURRENT_SETTINGS, &mut mode) == 0 {
+            return 0.0;
+        }
+        // 0 and 1 mean hardware default rather than a real refresh rate
+        if mode.dmDisplayFrequency > 1 { mode.dmDisplayFrequency as f64 } else { 0.0 }
+    }
+}
+
 unsafe fn animations_off() -> bool {
     unsafe {
         let mut on = 1i32;
@@ -937,16 +963,20 @@ fn watch_for_games() {
 }
 
 unsafe fn place_of(at: POINT) -> Place {
+    type GetWindowBandFn = unsafe extern "system" fn(HWND, *mut u32) -> i32;
+    static GET_WINDOW_BAND: OnceLock<Option<GetWindowBandFn>> = OnceLock::new();
     unsafe {
         if GAME.load(Relaxed) {
             return Place::Game;
         }
         // GetWindowBand is undocumented; if it ever goes away we just skip this check
-        let user32 = GetModuleHandleW(w!("user32.dll"));
-        let Some(f) = GetProcAddress(user32, c"GetWindowBand".as_ptr() as _) else {
+        let Some(get_band) = *GET_WINDOW_BAND.get_or_init(|| {
+            let user32 = GetModuleHandleW(w!("user32.dll"));
+            let f = GetProcAddress(user32, c"GetWindowBand".as_ptr() as _)?;
+            Some(std::mem::transmute::<_, GetWindowBandFn>(f))
+        }) else {
             return Place::Desktop;
         };
-        let get_band: unsafe extern "system" fn(HWND, *mut u32) -> i32 = std::mem::transmute(f);
         let mut band = 0;
         const DESKTOP: u32 = 1;
         let above = get_band(GetAncestor(WindowFromPoint(at), GA_ROOT), &mut band) != 0 && band > DESKTOP;
@@ -1178,7 +1208,10 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) 
             }
             TRAY if matches!(lp as u32, WM_LBUTTONUP | NOTE_CLICKED) => open_settings(),
             TRAY if lp as u32 == WM_RBUTTONUP => MENU_ASKED.store(true, Relaxed),
-            WM_DISPLAYCHANGE => UNDRESSED.store(true, Relaxed),
+            WM_DISPLAYCHANGE => {
+                UNDRESSED.store(true, Relaxed);
+                DISPLAY_CHANGED.store(true, Relaxed);
+            }
             WM_THEMECHANGED => {
                 UNDRESSED.store(true, Relaxed);
                 CURSORS_CHANGED.store(true, Relaxed);

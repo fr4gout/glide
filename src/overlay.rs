@@ -90,10 +90,15 @@ impl Overlay {
             GdiFlush();
             let wide = self.canvas.w;
             let data = std::slice::from_raw_parts_mut(self.canvas.bits, (wide * h * 4) as usize);
+            let (row_bytes, stride) = ((w * 4) as usize, (wide * 4) as usize);
+            for row in data.chunks_exact_mut(stride) {
+                row[..row_bytes].fill(0);
+            }
             let Some(mut pic) = PixmapMut::from_bytes(data, wide as u32, h as u32) else { return };
-            pic.fill(Color::TRANSPARENT);
             draw(&mut pic);
-            to_bgra(data);
+            for row in data.chunks_exact_mut(stride) {
+                to_bgra(&mut row[..row_bytes]);
+            }
             let (op, alpha) = (AC_SRC_OVER as u8, AC_SRC_ALPHA as u8);
             let blend = BLENDFUNCTION { BlendOp: op, BlendFlags: 0, SourceConstantAlpha: self.opacity, AlphaFormat: alpha };
             let (at, size, zero) = (POINT { x, y }, SIZE { cx: w, cy: h }, POINT { x: 0, y: 0 });
