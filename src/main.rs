@@ -390,6 +390,8 @@ unsafe fn run() {
         }
         hear_hands(hwnd);
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Relaxed);
+        // Restore clean system cursors first so a hard-killed previous run's cursors are never captured
+        undress();
         let mut artist = Artist::new();
         artist.capture_windows_cursors();
         let wake = hwnd as usize;
@@ -688,12 +690,12 @@ unsafe fn run() {
                 if std::mem::replace(&mut native_dark, dark) != dark {
                     native.stale = known.map(|k| k.2).to_vec();
                 }
-                if let Some(id) = native.stale.pop()
-                    && on != Some(id)
-                    && let Some(k) = known.iter().find(|k| k.2 == id)
-                {
-                    Native::dress(&mut artist, k.1, id, material, scale * chosen as f32, dark);
-                    native.now.take_if(|n| n.0 == id);
+                if let Some(pos) = native.stale.iter().rposition(|&id| on != Some(id)) {
+                    let id = native.stale.swap_remove(pos);
+                    if let Some(k) = known.iter().find(|k| k.2 == id) {
+                        Native::dress(&mut artist, k.1, id, material, scale * chosen as f32, dark);
+                        native.now.take_if(|n| n.0 == id);
+                    }
                 }
             }
 
