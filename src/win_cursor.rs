@@ -166,9 +166,9 @@ impl WindowsCursors {
         self.slots[ARROW].as_ref().map(|c| (ARROW, c))
     }
 
-    /// Collects active (canonical_shape, cursor, opacity_weight) entries for bitmap rendering and cross-fade.
-    fn active_bitmaps<'a>(&'a self, g: &Glide) -> Vec<(usize, &'a CapturedCursor, f32)> {
-        let mut out: Vec<(usize, &'a CapturedCursor, f32)> = Vec::with_capacity(2);
+    /// Picks the single active captured Windows cursor for instant, full-opacity rendering.
+    fn active_bitmap<'a>(&'a self, g: &Glide) -> Option<&'a CapturedCursor> {
+        let mut best: Option<(f32, &'a CapturedCursor)> = None;
         for (shape, b) in g.blend.iter().enumerate() {
             if shape == DROP {
                 continue;
@@ -177,27 +177,18 @@ impl WindowsCursors {
             if w < 0.015 {
                 continue;
             }
-            if let Some((canon, cursor)) = self.resolve(shape) {
-                if let Some(existing) = out.iter_mut().find(|e| e.0 == canon) {
-                    existing.2 = (existing.2 + w).min(1.0);
-                } else {
-                    out.push((canon, cursor, w));
-                }
+            if let Some((_, cursor)) = self.resolve(shape)
+                && best.is_none_or(|(bw, _)| w > bw)
+            {
+                best = Some((w, cursor));
             }
         }
-        let sum: f32 = out.iter().map(|e| e.2).sum();
-        if sum > 1.0 {
-            out.iter_mut().for_each(|e| e.2 /= sum);
-        }
-        out
+        best.map(|(_, cursor)| cursor)
     }
 
     /// Bounding box around the hotspot `(0, 0)` in whole pixels: `[left, top, right, bottom]`.
     pub fn reach(&self, g: &Glide, scale: f32, shadow: bool) -> Option<[i32; 4]> {
-        let active = self.active_bitmaps(g);
-        if active.is_empty() {
-            return None;
-        }
+        let cursor = self.active_bitmap(g)?;
         let mut bounds = [f32::MAX, f32::MAX, f32::MIN, f32::MIN];
         let include_quad = |bounds: &mut [f32; 4], w: f32, h: f32, t: Transform| {
             for (x, y) in [(0.0, 0.0), (w, 0.0), (0.0, h), (w, h)] {
@@ -206,16 +197,14 @@ impl WindowsCursors {
                 *bounds = [bounds[0].min(pt.x), bounds[1].min(pt.y), bounds[2].max(pt.x), bounds[3].max(pt.y)];
             }
         };
-        for (_, cursor, _) in active {
-            let mip = cursor.pick(scale);
-            let frame = &mip.frames[0];
-            let t = cursor_transform(g, (0.0, 0.0), scale, mip.px_per_design, mip.hot);
-            include_quad(&mut bounds, frame.light.width() as f32, frame.light.height() as f32, t);
-            if shadow {
-                let pad = SHADOW_PAD as f32;
-                let st = cursor_transform(g, (1.2 * scale, 2.4 * scale), scale, mip.px_per_design, (mip.hot.0 + pad, mip.hot.1 + pad));
-                include_quad(&mut bounds, frame.shadow.width() as f32, frame.shadow.height() as f32, st);
-            }
+        let mip = cursor.pick(scale);
+        let frame = &mip.frames[0];
+        let t = cursor_transform(g, (0.0, 0.0), scale, mip.px_per_design, mip.hot);
+        include_quad(&mut bounds, frame.light.width() as f32, frame.light.height() as f32, t);
+        if shadow {
+            let pad = SHADOW_PAD as f32;
+            let st = cursor_transform(g, (1.2 * scale, 2.4 * scale), scale, mip.px_per_design, (mip.hot.0 + pad, mip.hot.1 + pad));
+            include_quad(&mut bounds, frame.shadow.width() as f32, frame.shadow.height() as f32, st);
         }
         if bounds[0] >= bounds[2] || bounds[1] >= bounds[3] {
             return None;
@@ -228,20 +217,13 @@ impl WindowsCursors {
         ])
     }
 
-    /// Draws the real Windows cursor (or a smooth cross-fade between cursors during shape changes).
+    /// Draws the active real Windows cursor at full opacity without cross-fade darkening.
     pub fn draw(&self, out: &mut PixmapMut, g: &Glide, at: (f32, f32), scale: f32, time: f32, shadow: bool) -> bool {
-        let active = self.active_bitmaps(g);
-        if active.is_empty() {
+        let Some(cursor) = self.active_bitmap(g) else {
             return false;
-        }
+        };
         let tone = (g.tone.x as f32).clamp(0.0, 1.0);
-        if active.len() == 1 && active[0].2 >= 0.985 {
-            draw_bitmap(out, active[0].1, g, at, scale, time, tone, shadow, 1.0);
-            return true;
-        }
-        for (_, cursor, weight) in &active {
-            draw_bitmap(out, cursor, g, at, scale, time, tone, shadow, *weight);
-        }
+        draw_bitmap(out, cursor, g, at, scale, time, tone, shadow);
         true
     }
 }
@@ -255,7 +237,6 @@ fn draw_bitmap(
     time: f32,
     tone: f32,
     shadow: bool,
-    opacity: f32,
 ) {
     let mip = cursor.pick(scale);
     let frame = pick_frame(&mip.frames, time);
@@ -269,7 +250,7 @@ fn draw_bitmap(
             (mip.hot.0 + pad, mip.hot.1 + pad),
         );
         let paint = PixmapPaint {
-            opacity: 0.24 * opacity,
+            opacity: 0.24,
             blend_mode: BlendMode::SourceOver,
             quality: FilterQuality::Bilinear,
         };
@@ -283,17 +264,17 @@ fn draw_bitmap(
     let t = cursor_transform(g, at, scale, mip.px_per_design, mip.hot);
     match &frame.dark {
         Some(dark) if tone > 0.99 => {
-            let paint = PixmapPaint { opacity, blend_mode: BlendMode::SourceOver, quality };
+            let paint = PixmapPaint { opacity: 1.0, blend_mode: BlendMode::SourceOver, quality };
             out.draw_pixmap(0, 0, dark.as_ref(), &paint, t, None);
         }
         Some(dark) if tone > 0.01 => {
-            let p_light = PixmapPaint { opacity: opacity * (1.0 - tone), blend_mode: BlendMode::SourceOver, quality };
-            let p_dark = PixmapPaint { opacity: opacity * tone, blend_mode: BlendMode::SourceOver, quality };
+            let p_light = PixmapPaint { opacity: 1.0 - tone, blend_mode: BlendMode::SourceOver, quality };
+            let p_dark = PixmapPaint { opacity: tone, blend_mode: BlendMode::SourceOver, quality };
             out.draw_pixmap(0, 0, frame.light.as_ref(), &p_light, t, None);
             out.draw_pixmap(0, 0, dark.as_ref(), &p_dark, t, None);
         }
         _ => {
-            let paint = PixmapPaint { opacity, blend_mode: BlendMode::SourceOver, quality };
+            let paint = PixmapPaint { opacity: 1.0, blend_mode: BlendMode::SourceOver, quality };
             out.draw_pixmap(0, 0, frame.light.as_ref(), &paint, t, None);
         }
     }

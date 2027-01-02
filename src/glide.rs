@@ -43,7 +43,7 @@ pub struct Feel {
     stretch: f64,
     /// Size while a button is held.
     press: f64,
-    /// Melt through a drop when changing shapes (off for Windows' own bitmap cursors).
+    /// Melt through a drop and cross-blend when changing shapes (off for Windows' own bitmap cursors).
     morph: bool,
 }
 
@@ -225,6 +225,9 @@ impl Glide {
         }
         self.droplet -= dt;
         let shape = if self.droplet > 0.0 { DROP } else { self.shown };
+        if !feel.morph {
+            self.wear(shape);
+        }
 
         // looser when fast, tighter when slow, near-instant on click
         let (w, z, lead) = if self.snap > 0.0 {
@@ -262,8 +265,10 @@ impl Glide {
             self.lean.to(lean, 20.0, 0.6, h);
             self.press.to(self.targets[0], 38.0, 0.45, h);
             self.tone.to(self.targets[2], 16.0, 1.0, h);
-            for (n, b) in self.blend.iter_mut().enumerate() {
-                b.to((n == shape) as u8 as f64, 40.0, 0.86, h);
+            if feel.morph {
+                for (n, b) in self.blend.iter_mut().enumerate() {
+                    b.to((n == shape) as u8 as f64, 40.0, 0.86, h);
+                }
             }
         }
     }
@@ -475,6 +480,21 @@ mod tests {
             assert!(stretched > 0.1, "it still stretches at {hz} Hz: {stretched}");
             assert!(g.at_rest(), "still moving at {hz} Hz");
         }
+    }
+
+    #[test]
+    fn windows_mode_switches_shapes_instantly_without_crossfade() {
+        let mut g = Glide::new(0.0, 0.0);
+        let f = feel(1, WINDOWS, true, 1.0);
+        let mut i = input(0.0);
+        i.shape = TEXT;
+        g.step(&i, &f, 1.0 / 144.0);
+        assert_eq!((g.blend[TEXT].x, g.blend[ARROW].x, g.blend[DROP].x), (1.0, 0.0, 0.0));
+        assert!(g.at_rest());
+        i.shape = HAND;
+        g.step(&i, &f, 1.0 / 144.0);
+        assert_eq!((g.blend[HAND].x, g.blend[TEXT].x, g.blend[DROP].x), (1.0, 0.0, 0.0));
+        assert!(g.at_rest());
     }
 
     #[test]
